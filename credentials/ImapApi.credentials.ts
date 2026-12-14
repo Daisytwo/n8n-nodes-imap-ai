@@ -1,22 +1,5 @@
-import type {
-	IAuthenticateGeneric,
-	ICredentialTestRequest,
-	ICredentialType,
-	INodeProperties,
-} from 'n8n-workflow';
-
-/**
- * Credentials für IMAP-Verbindungen.
- *
- * Unterstützt klassisches Login (User + Pass) und OAuth2 (XOAUTH2) für
- * Google Workspace / Microsoft 365. TLS-Optionen bewusst als eigenes
- * Collection-Feld, damit Nutzer Self-Signed-Zertifikate (z. B. interne
- * Mailserver im Homelab) via `rejectUnauthorized: false` zulassen können.
- *
- * Warum kein `test`-Objekt mit HTTP-Request? IMAP ist kein HTTP, deshalb
- * lösen wir den Credential-Test programmatisch aus dem Node heraus
- * (Operation "Test Connection"). Das `test`-Objekt bleibt hier weg.
- */
+import { access } from './shared';
+import type { ICredentialType, INodeProperties } from 'n8n-workflow';
 export class ImapApi implements ICredentialType {
 	name = 'imapApi';
 
@@ -26,11 +9,12 @@ export class ImapApi implements ICredentialType {
 	// positive, sobald ein Fragment (#...) oder ein Bindestrich-Segment vorkommt.
 	// Die URL ist eine valide HTTPS-URL und funktioniert in n8n korrekt.
 	// eslint-disable-next-line n8n-nodes-base/cred-class-field-documentation-url-miscased
-	documentationUrl = 'https://github.com/addpv/n8n-nodes-imap-ai';
+	documentationUrl = 'https://github.com/Daisytwo/n8n-nodes-imap-ai';
 
 	icon = 'file:../nodes/Imap/imap.svg' as const;
 
 	properties: INodeProperties[] = [
+		...access,
 		{
 			displayName: 'Authentication',
 			name: 'authentication',
@@ -65,7 +49,7 @@ export class ImapApi implements ICredentialType {
 			type: 'number',
 			default: 993,
 			required: true,
-			description: 'IMAP port (993 for implicit TLS, 143 for STARTTLS/plain)',
+			description: 'IMAP port (993 for implicit TLS, 143 for required STARTTLS)',
 		},
 		{
 			displayName: 'Use TLS',
@@ -121,19 +105,17 @@ export class ImapApi implements ICredentialType {
 			default: {},
 			options: [
 				{
-					displayName: 'Allow Self-Signed Certificates',
+					displayName: 'Validate Server Certificate',
 					name: 'rejectUnauthorized',
 					type: 'boolean',
 					default: true,
-					description: 'Whether the server cert must be valid. Turn off for self-signed certs.',
+					description: 'Whether to verify the server certificate against trusted authorities',
 				},
 				{
 					displayName: 'Minimum TLS Version',
 					name: 'minVersion',
 					type: 'options',
 					options: [
-						{ name: 'TLS 1.0', value: 'TLSv1' },
-						{ name: 'TLS 1.1', value: 'TLSv1.1' },
 						{ name: 'TLS 1.2', value: 'TLSv1.2' },
 						{ name: 'TLS 1.3', value: 'TLSv1.3' },
 					],
@@ -161,7 +143,13 @@ export class ImapApi implements ICredentialType {
 					name: 'connectionTimeout',
 					type: 'number',
 					default: 30000,
-					description: 'Socket timeout in milliseconds before giving up',
+					description: 'Time allowed to connect in milliseconds',
+				},
+				{
+					displayName: 'Socket Timeout (ms)',
+					name: 'socketTimeout',
+					type: 'number',
+					default: 300000,
 				},
 				{
 					displayName: 'Disable Compression',
@@ -173,20 +161,4 @@ export class ImapApi implements ICredentialType {
 			],
 		},
 	];
-
-	/**
-	 * Kein Auth-Payload für HTTP-Anfragen nötig — IMAP läuft außerhalb des
-	 * n8n-HTTP-Helpers. Dieses leere Objekt ist nur Pflichtfeld.
-	 */
-	authenticate: IAuthenticateGeneric = {
-		type: 'generic',
-		properties: {},
-	};
-
-	/**
-	 * Test via n8n-Credential-Tester nicht möglich (kein HTTP-Endpoint),
-	 * daher bleibt `test` undefined. Verbindung bitte über den Node
-	 * "Test Connection"-Resource prüfen.
-	 */
-	test: ICredentialTestRequest | undefined = undefined;
 }

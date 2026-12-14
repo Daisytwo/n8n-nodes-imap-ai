@@ -1,0 +1,65 @@
+import type { INodeProperties } from 'n8n-workflow';
+export const access: INodeProperties[] = [
+	{
+		displayName: 'Access Profile',
+		name: 'profile',
+		type: 'options',
+		default: 'readOnly',
+		options: [
+			{ name: 'Read Only', value: 'readOnly' },
+			{ name: 'Assistant', value: 'assistant' },
+			{ name: 'Full Access', value: 'full' },
+		],
+		description:
+			'Assistant can move, copy, flag and draft. Full Access also permits trash, deletion, raw append and folder management.',
+	},
+	{
+		displayName: 'Allowed Folders',
+		name: 'allowedFolders',
+		type: 'string',
+		typeOptions: { rows: 3 },
+		default: '',
+		description: 'Exact folder paths, one per line. Leave empty to allow all folders.',
+	},
+	{
+		displayName: 'Maximum Results per Input',
+		name: 'maxResults',
+		type: 'number',
+		typeOptions: { minValue: 1, maxValue: 5000 },
+		default: 250,
+	},
+	{
+		displayName: 'Maximum Download Size (MiB)',
+		name: 'maxMB',
+		type: 'number',
+		typeOptions: { minValue: 1, maxValue: 512 },
+		default: 25,
+		description: 'Maximum total message or attachment bytes requested for one input item',
+	},
+];
+export function oauthFields(provider: 'google' | 'microsoft'): INodeProperties[] {
+	const google = provider === 'google';
+	return [
+		...Object.entries({
+			grantType: 'authorizationCode',
+			authentication: 'body',
+			authUrl: google
+				? 'https://accounts.google.com/o/oauth2/v2/auth'
+				: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+			accessTokenUrl: google
+				? 'https://oauth2.googleapis.com/token'
+				: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
+			scope: google
+				? 'https://mail.google.com/'
+				: 'offline_access https://outlook.office.com/IMAP.AccessAsUser.All',
+			authQueryParameters: google ? 'access_type=offline&prompt=consent' : 'prompt=select_account',
+		}).map(([name, value]) => ({
+			displayName: name,
+			name,
+			type: 'hidden' as const,
+			default: value,
+		})),
+		{ displayName: 'Email', name: 'user', type: 'string', default: '', required: true },
+		...access,
+	];
+}

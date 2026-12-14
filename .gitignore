@@ -7,3 +7,5 @@ dist/
 *.tsbuildinfo
 coverage/
 .vscode/
+greenmail.jar
+*.tgz

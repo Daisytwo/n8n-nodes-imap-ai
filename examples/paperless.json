@@ -1,0 +1,123 @@
+{
+  "name": "IMAP · Collect invoices for Paperless-ngx",
+  "nodes": [
+    {
+      "id": "752ce8ee-3799-4901-bc37-80557218668e",
+      "name": "New attachment",
+      "type": "n8n-nodes-imap-ai.imapTrigger",
+      "typeVersion": 1,
+      "parameters": {
+        "account": "imapApi",
+        "mailboxes": "INBOX",
+        "mode": "idle",
+        "interval": 60,
+        "event": "attachment"
+      },
+      "position": [
+        160,
+        200
+      ]
+    },
+    {
+      "id": "5fb0e943-9501-486a-b265-e3b1195d290c",
+      "name": "Download PDF files",
+      "type": "n8n-nodes-imap-ai.imap",
+      "typeVersion": 1,
+      "parameters": {
+        "resource": "download",
+        "operation": "downloadAttachments",
+        "attachmentFilter": {
+          "mimeType": "application/pdf"
+        },
+        "mailbox": "={{ $json.mailbox }}",
+        "uid": "={{ $json.uid }}",
+        "uidValidity": "={{ $json.uidValidity }}"
+      },
+      "position": [
+        420,
+        200
+      ]
+    },
+    {
+      "id": "7fda2e4f-f7be-42e9-b720-a8c5026ceed0",
+      "name": "One item per PDF",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return $input.all().flatMap((mail, item) => (mail.json.attachments || []).map(file => ({ json: { mailbox: mail.json.mailbox, uid: mail.json.uid, filename: file.filename }, binary: { data: mail.binary[file.binaryKey] }, pairedItem: { item } })));"
+      },
+      "position": [
+        680,
+        200
+      ]
+    },
+    {
+      "id": "6e7d673b-7158-4f32-bb16-9e978fb94699",
+      "name": "Upload after review",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "https://paperless.example.org/api/documents/post_document/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "document",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "position": [
+        960,
+        200
+      ],
+      "disabled": true
+    }
+  ],
+  "connections": {
+    "New attachment": {
+      "main": [
+        [
+          {
+            "node": "Download PDF files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download PDF files": {
+      "main": [
+        [
+          {
+            "node": "One item per PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per PDF": {
+      "main": [
+        [
+          {
+            "node": "Upload after review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

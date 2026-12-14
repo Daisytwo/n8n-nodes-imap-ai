@@ -1,0 +1,134 @@
+import type { ImapFlow } from 'imapflow';
+import type { IExecuteFunctions } from 'n8n-workflow';
+import MailComposer from 'nodemailer/lib/mail-composer';
+import { checkFolder, integer, jsonSafe, select, uids, type Policy } from '../../helpers/policy';
+
+const byUid = { uid: true };
+export async function setFlags(client: ImapFlow, list: number[], flag: string, add: boolean) {
+	if (!/^(?:\\(?:Seen|Flagged|Answered|Draft)|[a-z0-9._$-]+)$/i.test(flag))
+		throw new Error('Unsupported flag. Use Trash for deletion.');
+	const ok = add
+		? await client.messageFlagsAdd(list, [flag], byUid)
+		: await client.messageFlagsRemove(list, [flag], byUid);
+	if (!ok) throw new Error('Flag change rejected or not confirmed');
+	const flags = new Map<number, string[]>();
+	for await (const m of client.fetch(list, { uid: true, flags: true }, byUid)) {
+		const values = Array.from(m.flags || []);
+		if (m.flags && values.some((x) => x.toLowerCase() === flag.toLowerCase()) === add)
+			flags.set(m.uid, values);
+	}
+	if (list.some((x) => !flags.has(x)))
+		throw new Error('Flag change not confirmed for all UIDs. Check mailbox before retrying.');
+	return flags;
+}
+async function resolveTarget(client: ImapFlow, p: Policy, manual: string, special: string) {
+	if (manual) return checkFolder(p, manual);
+	const target = (await client.list()).find((b) => b.specialUse === special);
+	if (!target) throw new Error('No matching special-use folder. Choose a destination explicitly.');
+	return checkFolder(p, target.path);
+}
+export async function existing(client: ImapFlow, list: number[]) {
+	const found = await client.search({ uid: list.join(',') }, byUid);
+	if (!found) throw new Error('Could not verify message UIDs');
+	return new Set(found);
+}
+export async function remove(client: ImapFlow, list: number[]) {
+	if (!client.capabilities.has('UIDPLUS'))
+		throw new Error('Permanent deletion requires UIDPLUS. Use Trash instead.');
+	if (!(await client.messageDelete(list, byUid)))
+		throw new Error('Deletion not confirmed. Messages may still be marked for deletion.');
+	if ((await existing(client, list)).size)
+		throw new Error('Some UIDs remain after deletion. Check the mailbox.');
+}
+export async function write(
+	ctx: IExecuteFunctions,
+	client: ImapFlow,
+	mailbox: string,
+	op: string,
+	i: number,
+	p: Policy,
+) {
+	const param = (name: string) => String(ctx.getNodeParameter(name, i, '') ?? '');
+	if (op === 'append' || op === 'saveDraft') {
+		const draft = op === 'saveDraft';
+		const dest = draft
+			? await resolveTarget(client, p, param('targetFolder'), '\\Drafts')
+			: mailbox;
+		let raw: Buffer;
+		if (draft) {
+			raw = await new MailComposer({
+				to: param('draftTo'),
+				subject: param('draftSubject'),
+				text: param('draftBody'),
+				disableFileAccess: true,
+				disableUrlAccess: true,
+			})
+				.compile()
+				.build();
+		} else if (param('appendSource') === 'binary') {
+			raw = await ctx.helpers.getBinaryDataBuffer(i, param('binaryProperty') || 'data');
+		} else raw = Buffer.from(param('rawMessage'), 'utf8');
+		if (!raw.length || raw.length > p.maxBytes) throw new Error('Empty or oversized message');
+		const result = await client.append(dest, raw, draft ? ['\\Draft'] : []);
+		if (!result) throw new Error('APPEND not confirmed');
+		return jsonSafe({ appended: true, mailbox: dest, draft, result, uid: result.uid });
+	}
+	await select(client, mailbox, param('uidValidity'));
+	const list = op.startsWith('bulk')
+		? uids(param('uids'), p.maxResults)
+		: [integer(param('uid'), 'UID')];
+	const identity = { mailbox, uid: list.length === 1 ? list[0] : undefined, uids: list };
+	const exists = await existing(client, list);
+	if (list.some((x) => !exists.has(x)))
+		throw new Error('One or more UIDs do not exist. Search again.');
+	if (op === 'delete') {
+		await remove(client, list);
+		return jsonSafe({ ...identity, deleted: true, status: 'removedFromMailbox' });
+	}
+	if (['flag', 'unflag', 'markRead', 'markUnread', 'bulkMarkRead'].includes(op)) {
+		const flag = op === 'flag' || op === 'unflag' ? param('flag') : '\\Seen';
+		const add = op !== 'markUnread' && op !== 'unflag';
+		const flags = await setFlags(client, list, flag, add);
+		return jsonSafe({
+			...identity,
+			flag,
+			flagsByUid: flags,
+			...(add ? { added: true } : { removed: true }),
+		});
+	}
+	if (!['move', 'bulkMove', 'copy', 'archive', 'trash', 'restore'].includes(op))
+		throw new Error('Unknown write operation');
+	const special = op === 'archive' ? '\\Archive' : op === 'trash' ? '\\Trash' : '';
+	const manual = param('targetFolder') || (op === 'restore' ? 'INBOX' : '');
+	const target = special ? await resolveTarget(client, p, manual, special) : checkFolder(p, manual);
+	if (mailbox === target) throw new Error('Select a different target folder');
+	if (
+		p.profile === 'assistant' &&
+		(await client.list()).some((box) => box.path === target && box.specialUse === '\\Trash')
+	)
+		throw new Error('Transfers to Trash require Full Access');
+	const copy = op === 'copy';
+	const fallback = !copy && !client.capabilities.has('MOVE');
+	if (fallback && !client.capabilities.has('UIDPLUS'))
+		throw new Error('Safe move requires MOVE or UIDPLUS');
+	const result =
+		copy || fallback
+			? await client.messageCopy(list, target, byUid)
+			: await client.messageMove(list, target, byUid);
+	if (!result) throw new Error('Server did not confirm the requested transfer');
+	const mapped = list.every((x) => result.uidMap?.has(x));
+	if (fallback) {
+		if (!mapped)
+			throw new Error('Copy not verified. Source kept. Check destination before retrying.');
+		await remove(client, list);
+	} else if (!copy && (await existing(client, list)).size)
+		throw new Error('Move incomplete. Check both folders before retrying.');
+	const verified = copy ? mapped : true;
+	return jsonSafe({
+		...identity,
+		target,
+		result,
+		status: verified ? 'confirmed' : 'unconfirmed',
+		...(copy ? { copied: mapped ? true : null } : { moved: true }),
+	});
+}

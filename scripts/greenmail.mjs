@@ -1,0 +1,239 @@
+// Run only against the disposable loopback fixture started by this script.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { buffer } from 'node:stream/consumers';
+import { Imap } from '../dist/nodes/Imap/Imap.node.js';
+import { ImapTrigger } from '../dist/nodes/Imap/ImapTrigger.node.js';
+
+const jar = process.env.GREENMAIL_JAR || 'greenmail.jar';
+assert.equal(
+	createHash('sha256').update(readFileSync(jar)).digest('hex'),
+	'9457fdaf45ded6c87bf84a321a5ced4b4b5e72b1d03686b778df381378afc4c8',
+	'Expected GreenMail standalone 2.1.3',
+);
+const server = spawn(
+	'java',
+	[
+		'-Dgreenmail.setup.test.imaps',
+		'-Dgreenmail.hostname=127.0.0.1',
+		'-Dgreenmail.users=demo:demo@localhost',
+		'-jar',
+		jar,
+	],
+	{ stdio: ['ignore', 'inherit', 'inherit'] },
+);
+const credentials = {
+	user: 'demo',
+	password: 'demo',
+	profile: 'full',
+	host: '127.0.0.1',
+	port: 3993,
+	secure: true,
+	tlsOptions: { rejectUnauthorized: false },
+};
+const node = new Imap();
+const common = {
+	getCredentials: async () => credentials,
+	getNode: () => ({ name: 'Test', parameters: {} }),
+	helpers: {
+		prepareBinaryData: async (data, fileName, mimeType) => ({
+			data: Buffer.isBuffer(data) ? data : await buffer(data),
+			fileName,
+			mimeType,
+		}),
+	},
+	logger: console,
+};
+async function run(operation, params = {}, resource = 'email') {
+	const rows = [params].flat().map((x) => ({ resource, operation, mailbox: 'INBOX', ...x }));
+	const [items] = await node.execute.call({
+		...common,
+		getInputData: () => rows,
+		getNodeParameter: (name, i, d) => rows[i][name] ?? d,
+		continueOnFail: () => false,
+	});
+	console.log(operation, items.length);
+	return items;
+}
+const one = async (...args) => (await run(...args))[0];
+const ics = [
+	'BEGIN:VCALENDAR',
+	'VERSION:2.0',
+	'METHOD:REQUEST',
+	'PRODID:-//Test//EN',
+	'BEGIN:VEVENT',
+	'UID:meeting-1',
+	'SEQUENCE:2',
+	'DTSTART:20270101T120000Z',
+	'DTEND:20270101T130000Z',
+	'SUMMARY:Planning',
+	'END:VEVENT',
+	'END:VCALENDAR',
+	'',
+].join('\r\n');
+const email = (subject, extra = '') =>
+	[
+		'From: demo@localhost',
+		'To: demo@localhost',
+		'Date: Fri, 1 Jan 2027 10:00:00 +0000',
+		'Subject: ' + subject,
+		'Message-ID: <' + subject + '@localhost>',
+		'X-Test: foo',
+		'MIME-Version: 1.0',
+		extra || 'Content-Type: text/plain\r\n\r\nHello',
+		'',
+	].join('\r\n');
+const parts = [
+	'Content-Type: multipart/mixed; boundary="mm"',
+	'',
+	'--mm',
+	'Content-Type: text/plain',
+	'',
+	'Hello world',
+	'--mm',
+	'Content-Type: application/pdf; name="tiny.pdf"',
+	'Content-Disposition: attachment; filename="tiny.pdf"',
+	'Content-Transfer-Encoding: base64',
+	'',
+	'JVBERi0=',
+	'--mm',
+	'Content-Type: text/calendar; charset=utf-8; method=REQUEST',
+	'Content-Disposition: attachment; filename="event.ics"',
+	'',
+	ics,
+	'--mm--',
+].join('\r\n');
+let trigger;
+try {
+	for (let k = 0; k < 60; k++) {
+		if (server.exitCode !== null) throw new Error('GreenMail did not start');
+		if (
+			(await node.methods.credentialTest.testImap({ data: credentials, type: 'imapApi' }))
+				.status === 'OK'
+		)
+			break;
+		await delay(200);
+	}
+	await one('testConnection', {}, 'mailbox');
+	await run(
+		'create',
+		[{ mailboxName: 'Archive' }, { mailboxName: 'Drafts' }, { mailboxName: 'Trash' }],
+		'mailbox',
+	);
+	const first = (await one('append', { rawMessage: email('first', parts) })).json.uid;
+	const second = (
+		await one('append', {
+			rawMessage: email(
+				'second',
+				'In-Reply-To: <first@localhost>\r\nReferences: <first@localhost>\r\n\r\nHello',
+			),
+		})
+	).json.uid;
+	assert.ok(first && second);
+	const res = await run('search', [
+		{ options: { includeHeaders: true } },
+		{ searchFilters: { mimeType: 'application/pdf' }, options: { limit: 1 } },
+	]);
+	assert.deepEqual(
+		res.map((i) => i.pairedItem.item),
+		[0, 0, 1],
+	);
+	assert.equal(res[0].json.headers['x-test'], 'foo');
+	assert.deepEqual(
+		res.map((i) => i.json.uid),
+		[second, first, first],
+	);
+	assert.equal((await one('getLatest')).json.uid, second);
+	assert.equal((await one('count', { searchFilters: { filename: 'tiny' } })).json.count, 1);
+	const compact = (
+		await one('get', { uid: first, options: { format: 'compact', markAsRead: true } })
+	).json;
+	assert.equal(compact.unread, false);
+	assert.equal(compact.preview, 'Hello world');
+	assert.equal(
+		(await one('get', { uid: second, options: { format: 'compact' } })).json.preview,
+		'Hello',
+	);
+	assert.equal((await one('listAttachments', { uid: first }, 'download')).json.attachmentCount, 2);
+	const file = await one(
+		'downloadAttachments',
+		{ uid: first, attachmentFilter: { mimeType: 'application/pdf' } },
+		'download',
+	);
+	assert.equal(file.binary.attachment_0.data.toString(), '%PDF-');
+	assert.match(
+		(await one('downloadEml', { uid: second }, 'download')).binary.data.data.toString(),
+		/Subject: second/,
+	);
+	assert.equal(
+		(await one('meetingDetails', { uid: first }, 'calendar')).json.eventUid,
+		'meeting-1',
+	);
+	assert.equal(
+		(await one('detectUpdate', { uid: first, knownSequence: 1 }, 'calendar')).json.detected,
+		true,
+	);
+	assert.match(
+		(await one('extractIcs', { uid: first }, 'calendar')).binary.data.data.toString(),
+		/BEGIN:VEVENT/,
+	);
+	assert.equal((await run('getThread', { uid: second })).length, 2);
+	await run('bulkMarkRead', { uids: [first, second].join(',') });
+	await run('markUnread', { uid: first });
+	await run('flag', { uid: first, flag: '\\Flagged' });
+	await run('unflag', { uid: first, flag: '\\Flagged' });
+	await run('saveDraft', {
+		draftTo: 'user@example.org',
+		draftSubject: 'Hi',
+		draftBody: 'Hi',
+		targetFolder: 'Drafts',
+	});
+	assert.equal((await one('count', { options: { otherFolders: 'Drafts' } })).json.count, 3);
+	const copied = await one('copy', { uid: first, targetFolder: 'Archive' });
+	assert.equal(copied.json.copied, true);
+	const moved = await one('trash', { uid: second, targetFolder: 'Trash' });
+	assert.equal(moved.json.moved, true);
+	const trashUid = (await one('getLatest', { mailbox: 'Trash' })).json.uid;
+	await one('restore', { uid: trashUid, mailbox: 'Trash', targetFolder: 'INBOX' });
+	const all = await run('search');
+	await one('bulkMove', { uids: all.map((m) => m.json.uid).join(','), targetFolder: 'Archive' });
+	assert.equal((await one('count')).json.count, 0);
+	const last = (await one('getLatest', { mailbox: 'Archive' })).json.uid;
+	await assert.rejects(() => run('delete', { uid: last, mailbox: 'Archive' }), /confirmation/i);
+	await one('delete', { uid: last, mailbox: 'Archive', confirmDelete: true });
+	await assert.rejects(
+		() => run('delete', { uid: last, mailbox: 'Archive', confirmDelete: true }),
+		/exist/,
+	);
+	const emitted = [];
+	const state = {};
+	const start = async (mode) =>
+		new ImapTrigger().trigger.call({
+			...common,
+			getMode: () => 'trigger',
+			getWorkflowStaticData: () => state,
+			getNodeParameter: (k, d) => ({ mode, mailboxes: 'INBOX\nArchive', interval: 5 })[k] ?? d,
+			emit: ([rows]) => emitted.push(...rows),
+		});
+	for (const mode of ['idle', 'poll']) {
+		trigger = await start(mode);
+		const uid = (await one('append', { rawMessage: email(mode) })).json.uid;
+		for (let k = 0; k < 80 && !emitted.length; k++) await delay(100);
+		assert.deepEqual(
+			emitted.splice(0).map((e) => [e.json.mailbox, e.json.uid]),
+			[['INBOX', uid]],
+		);
+		await trigger.closeFunction();
+		trigger = undefined;
+	}
+	console.log('GreenMail IMAPS integration passed');
+} finally {
+	try {
+		if (trigger) await trigger.closeFunction();
+	} finally {
+		server.kill();
+	}
+}

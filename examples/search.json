@@ -1,0 +1,92 @@
+{
+  "name": "IMAP · Find unread invoices",
+  "nodes": [
+    {
+      "id": "03500dd2-723b-4982-8b23-c72201bc5fed",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        200,
+        200
+      ]
+    },
+    {
+      "id": "dfa71b07-55a6-4f57-ab4b-9f6e3dd3471f",
+      "name": "Find invoices",
+      "type": "n8n-nodes-imap-ai.imap",
+      "typeVersion": 1,
+      "parameters": {
+        "account": "imapApi",
+        "resource": "email",
+        "operation": "search",
+        "mailbox": "INBOX",
+        "searchFilters": {
+          "subject": "Rechnung",
+          "lastDays": 7,
+          "unseen": true,
+          "mimeType": "application/pdf"
+        },
+        "options": {
+          "limit": 10,
+          "format": "metadata"
+        }
+      },
+      "position": [
+        480,
+        200
+      ]
+    },
+    {
+      "id": "a7c31933-6b2f-4c51-b44d-279a44f84186",
+      "name": "Read preview",
+      "type": "n8n-nodes-imap-ai.imap",
+      "typeVersion": 1,
+      "parameters": {
+        "resource": "email",
+        "operation": "get",
+        "mailbox": "={{ $json.mailbox }}",
+        "uid": "={{ $json.uid }}",
+        "uidValidity": "={{ $json.uidValidity }}",
+        "options": {
+          "format": "compact",
+          "maxTextLength": 500,
+          "stripQuotes": true
+        }
+      },
+      "position": [
+        760,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Find invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find invoices": {
+      "main": [
+        [
+          {
+            "node": "Read preview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

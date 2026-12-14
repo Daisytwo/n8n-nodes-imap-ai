@@ -1,105 +1,63 @@
-import type {
-	IExecuteFunctions,
-	INodeExecutionData,
-	IBinaryKeyData,
-	IDataObject,
-} from 'n8n-workflow';
-import { NodeOperationError } from 'n8n-workflow';
 import type { ImapFlow } from 'imapflow';
-import { parseRawEmail, type AttachmentFilter } from '../../helpers/parser';
+import type { IExecuteFunctions, INodeExecutionData, IBinaryKeyData } from 'n8n-workflow';
+import { parts, matching, Budget } from '../../helpers/parts';
+import { jsonSafe } from '../../helpers/policy';
 
-/**
- * Download-Actions.
- *
- * Warum für AI Agents relevant?
- * - Viele Agent-Workflows enden mit "PDF-Rechnung an Paperless weiterleiten".
- *   `downloadAttachments` mit MIME-Filter `application/pdf` ist dafür die
- *   idiomatische Lösung — der Agent muss keine MIME-Parsing-Logik selber
- *   bauen, sondern reicht das Binary durch an den nächsten Node.
- * - `downloadEml` ist der Fallback für Archive und Forensik.
- */
-
-async function ensureMailbox(client: ImapFlow, mailbox: string): Promise<void> {
-	if (client.mailbox && (client.mailbox as { path: string }).path === mailbox) return;
-	await client.mailboxOpen(mailbox);
-}
-
-export async function downloadAttachments(
-	context: IExecuteFunctions,
+export async function download(
+	ctx: IExecuteFunctions,
 	client: ImapFlow,
 	mailbox: string,
-	itemIndex: number,
+	uid: number,
+	op: string,
+	index: number,
+	budget: Budget,
 ): Promise<INodeExecutionData> {
-	await ensureMailbox(client, mailbox);
-	const uid = context.getNodeParameter('uid', itemIndex) as number;
-	const filter = context.getNodeParameter(
-		'attachmentFilter',
-		itemIndex,
-		{},
-	) as AttachmentFilter;
-
-	const fetched = await client.fetchOne(
+	const message = await client.fetchOne(
 		String(uid),
-		{ uid: true, source: true, flags: true },
+		{ uid: true, envelope: true, bodyStructure: true, size: true },
 		{ uid: true },
 	);
-	if (!fetched || !fetched.source) {
-		throw new NodeOperationError(context.getNode(), `No message with UID ${uid} in "${mailbox}"`, {
-			itemIndex,
-		});
-	}
-
-	const { json, binary } = await parseRawEmail(context, fetched.source, Number(fetched.uid), {
-		includeAttachments: true,
-		attachmentFilter: filter,
-		flags: Array.from(fetched.flags ?? []),
-	});
-
-	const out: INodeExecutionData = {
-		json: {
-			uid: json.uid,
-			subject: json.subject,
-			from: json.from,
-			attachmentCount: json.attachments?.length ?? 0,
-			attachments: json.attachments,
-		} as IDataObject,
+	if (!message) throw new Error('Message not found');
+	const subject = message.envelope?.subject;
+	const base = {
+		mailbox,
+		uid,
+		uidValidity: client.mailbox && String(client.mailbox.uidValidity),
+		subject,
+		from: message.envelope?.from,
 	};
-	if (binary) out.binary = binary as IBinaryKeyData;
-	return out;
-}
-
-export async function downloadEml(
-	context: IExecuteFunctions,
-	client: ImapFlow,
-	mailbox: string,
-	itemIndex: number,
-): Promise<INodeExecutionData> {
-	await ensureMailbox(client, mailbox);
-	const uid = context.getNodeParameter('uid', itemIndex) as number;
-
-	const fetched = await client.fetchOne(
-		String(uid),
-		{ uid: true, source: true, envelope: true },
-		{ uid: true },
-	);
-	if (!fetched || !fetched.source) {
-		throw new NodeOperationError(context.getNode(), `No message with UID ${uid} in "${mailbox}"`, {
-			itemIndex,
-		});
-	}
-
-	const subject = fetched.envelope?.subject ?? `message-${uid}`;
-	const safe = subject.replace(/[^a-z0-9._-]+/gi, '_').slice(0, 80);
-	const filename = `${safe || 'message'}.eml`;
-
-	const bin = await context.helpers.prepareBinaryData(fetched.source, filename, 'message/rfc822');
-	return {
-		json: {
-			uid: Number(fetched.uid),
-			subject,
+	if (op === 'downloadEml') {
+		if ((message.size ?? 0) > budget.remaining) throw new Error('EML exceeds download size limit');
+		const filename =
+			((subject || '').replace(/[^a-z0-9._-]+/gi, '_').slice(0, 80) || 'message-' + uid) + '.eml';
+		const data = await ctx.helpers.prepareBinaryData(
+			await budget.stream(client, uid),
 			filename,
-			size: fetched.source.length,
-		},
-		binary: { data: bin },
+			'message/rfc822',
+		);
+		return { json: jsonSafe({ ...base, filename, size: message.size }), binary: { data } };
+	}
+	const filter = ctx.getNodeParameter('attachmentFilter', index, {}) as {
+		filename?: string;
+		mimeType?: string;
+	};
+	const attachments = matching(parts(message.bodyStructure), filter);
+	const binary: IBinaryKeyData = {};
+	const metadata = [];
+	for (const a of attachments) {
+		if (op === 'listAttachments') {
+			metadata.push(a);
+			continue;
+		}
+		if (op !== 'downloadAttachments') throw new Error('Unknown download operation');
+		const key: string = 'attachment_' + metadata.length;
+		const stream = await budget.stream(client, uid, a.part);
+		const name = a.filename.replace(/[/\\\x00-\x1f]/g, '_') || key;
+		binary[key] = await ctx.helpers.prepareBinaryData(stream, name, a.contentType);
+		metadata.push({ ...a, binaryKey: key });
+	}
+	return {
+		json: jsonSafe({ ...base, attachmentCount: metadata.length, attachments: metadata }),
+		...(metadata.some((a) => 'binaryKey' in a) ? { binary } : {}),
 	};
 }

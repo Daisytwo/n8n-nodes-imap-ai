@@ -1,0 +1,138 @@
+{
+  "name": "IMAP · Check invitations for CalDAV Pro",
+  "nodes": [
+    {
+      "id": "bdaefbe2-3df8-4491-8ac0-c9258d0efe2b",
+      "name": "New attachment",
+      "type": "n8n-nodes-imap-ai.imapTrigger",
+      "typeVersion": 1,
+      "parameters": {
+        "account": "imapApi",
+        "mailboxes": "INBOX",
+        "mode": "idle",
+        "interval": 60,
+        "event": "attachment"
+      },
+      "position": [
+        160,
+        200
+      ]
+    },
+    {
+      "id": "6d28b035-460a-4c6c-8711-cc1be62e4418",
+      "name": "Meeting details",
+      "type": "n8n-nodes-imap-ai.imap",
+      "typeVersion": 1,
+      "parameters": {
+        "resource": "calendar",
+        "operation": "meetingDetails",
+        "mailbox": "={{ $json.mailbox }}",
+        "uid": "={{ $json.uid }}",
+        "uidValidity": "={{ $json.uidValidity }}"
+      },
+      "position": [
+        420,
+        200
+      ]
+    },
+    {
+      "id": "77d4b43d-7b06-4169-9fa6-42ee9924b1fa",
+      "name": "New single invitations",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6e327878-056a-4307-b889-3396a0f0a1c7",
+              "leftValue": "={{ $json.method === 'REQUEST' && !$json.cancelled && !$json.isUpdate && !$json.recurrenceId && !$json.rrule && !!$json.start && !!$json.end && !!$json.summary }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        680,
+        200
+      ]
+    },
+    {
+      "id": "e3701d38-485e-42c5-ba3a-9b608de66e77",
+      "name": "Create after review",
+      "type": "n8n-nodes-caldav-pro.calDav",
+      "typeVersion": 1,
+      "parameters": {
+        "resource": "event",
+        "operation": "create",
+        "calendar": "__DEFAULT__",
+        "summary": "={{ $json.summary }}",
+        "start": "={{ $json.start }}",
+        "end": "={{ $json.end }}",
+        "additionalFields": {
+          "uid": "={{ $json.eventUid }}",
+          "location": "={{ $json.location }}",
+          "description": "={{ $json.description }}",
+          "allDay": "={{ $json.allDay }}",
+          "timezone": "={{ $json.timezone }}"
+        }
+      },
+      "position": [
+        960,
+        200
+      ],
+      "disabled": true
+    }
+  ],
+  "connections": {
+    "New attachment": {
+      "main": [
+        [
+          {
+            "node": "Meeting details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meeting details": {
+      "main": [
+        [
+          {
+            "node": "New single invitations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New single invitations": {
+      "main": [
+        [
+          {
+            "node": "Create after review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
