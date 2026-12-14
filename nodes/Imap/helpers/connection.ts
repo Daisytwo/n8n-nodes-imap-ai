@@ -1,118 +1,142 @@
-import type { IExecuteFunctions } from 'n8n-workflow';
-import { NodeOperationError } from 'n8n-workflow';
-import { ImapFlow } from 'imapflow';
+import type {
+	IExecuteFunctions,
+	ILoadOptionsFunctions,
+	ITriggerFunctions,
+	ICredentialTestFunction,
+	INodeProperties,
+	INodeTypeDescription,
+} from 'n8n-workflow';
+import { ImapFlow, type ImapFlowOptions } from 'imapflow';
+import { allowed, checkFolder, policy } from './policy';
 
-/**
- * Connection-Helper.
- *
- * Pro Node-Execute bauen wir eine frische IMAP-Verbindung auf und schließen
- * sie im `finally`-Block wieder. Ein echter Connection-Pool über Executions
- * hinweg würde voraussetzen, dass n8n eine Shared-Runtime-State-API bietet —
- * die gibt es in der stabilen Node-API v1 nicht. Wir halten die Verbindung
- * innerhalb eines einzigen `execute()`-Laufs aber offen, sodass viele
- * Operationen auf denselben Socket gehen.
- */
-
-export interface ImapConnectionOptions {
-	host: string;
-	port: number;
-	secure: boolean;
-	user: string;
-	password?: string;
-	accessToken?: string;
-	authentication: 'password' | 'oauth2';
-	tlsOptions: {
-		rejectUnauthorized?: boolean;
-		minVersion?: string;
-		servername?: string;
-	};
-	advanced: {
-		connectionTimeout?: number;
-		disableCompress?: boolean;
-	};
-}
-
-/**
- * Liest Credentials aus n8n und baut ein typisiertes Options-Objekt.
- */
-export async function getImapOptions(
-	context: IExecuteFunctions,
-): Promise<ImapConnectionOptions> {
-	const creds = await context.getCredentials('imapApi');
-
+type Context = IExecuteFunctions | ITriggerFunctions | ILoadOptionsFunctions;
+const types = ['imapApi', 'imapGoogleOAuth2Api', 'imapMicrosoftOAuth2Api'];
+export const credentials: INodeTypeDescription['credentials'] = types.map((name) => ({
+	name,
+	required: true,
+	testedBy: 'testImap',
+	displayOptions: { show: { account: [name] } },
+}));
+export const account: INodeProperties = {
+	displayName: 'Account Type',
+	name: 'account',
+	type: 'options',
+	noDataExpression: true,
+	default: 'imapApi',
+	options: [
+		{ name: 'Password or Access Token', value: types[0] },
+		{ name: 'Google OAuth2', value: types[1] },
+		{ name: 'Microsoft OAuth2', value: types[2] },
+	],
+};
+type Data = Record<string, unknown>;
+export function config(data: Data, type: string): ImapFlowOptions {
+	const managed = type !== types[0];
+	const host = managed
+		? type === types[1]
+			? 'imap.gmail.com'
+			: 'outlook.office365.com'
+		: String(data.host || '');
+	const user = String(data.user || '');
+	const tls = (data.tlsOptions || {}) as Data;
+	const advanced = (data.advanced || {}) as Data;
+	const accessToken = managed ? (data.oauthTokenData as Data)?.access_token : data.accessToken;
+	const oauth = managed || data.authentication === 'oauth2';
+	if (!host || !user || !(oauth ? accessToken : data.password))
+		throw new Error('Set the IMAP host, user and password or connect your OAuth2 account.');
 	return {
-		host: creds.host as string,
-		port: creds.port as number,
-		secure: creds.secure as boolean,
-		user: creds.user as string,
-		password: (creds.password as string) || undefined,
-		accessToken: (creds.accessToken as string) || undefined,
-		authentication: (creds.authentication as 'password' | 'oauth2') ?? 'password',
-		tlsOptions: (creds.tlsOptions as ImapConnectionOptions['tlsOptions']) ?? {},
-		advanced: (creds.advanced as ImapConnectionOptions['advanced']) ?? {},
+		host,
+		port: managed ? 993 : Number(data.port || 993),
+		secure: managed || data.secure !== false,
+		...(!managed && data.secure === false ? { doSTARTTLS: true } : {}),
+		logger: false,
+		auth: oauth
+			? { user, accessToken: String(accessToken) }
+			: { user, pass: String(data.password) },
+		tls: {
+			rejectUnauthorized: managed || tls.rejectUnauthorized !== false,
+			minVersion: tls.minVersion === 'TLSv1.3' ? 'TLSv1.3' : 'TLSv1.2',
+		},
+		servername: tls.servername ? String(tls.servername) : undefined,
+		disableCompression: !!advanced.disableCompress,
+		connectionTimeout: Number(advanced.connectionTimeout ?? 30000),
+		socketTimeout: Number(advanced.socketTimeout ?? 300000),
+		maxIdleTime: 180000,
 	};
 }
-
-/**
- * Erstellt und verbindet einen ImapFlow-Client.
- * Wirft `NodeOperationError` bei Verbindungs- oder Auth-Problemen, damit
- * das n8n-UI eine saubere Fehlermeldung rendert statt eines Raw-Stacktrace.
- */
-export async function createImapClient(
-	context: IExecuteFunctions,
-	opts?: ImapConnectionOptions,
-): Promise<ImapFlow> {
-	const options = opts ?? (await getImapOptions(context));
-
-	const clientConfig: ConstructorParameters<typeof ImapFlow>[0] = {
-		host: options.host,
-		port: options.port,
-		secure: options.secure,
-		// imapflow-Logging silencen; n8n hat ein eigenes Logging-System
-		logger: false,
-		tls: {
-			rejectUnauthorized: options.tlsOptions?.rejectUnauthorized ?? true,
-			minVersion: (options.tlsOptions?.minVersion as
-				| 'TLSv1'
-				| 'TLSv1.1'
-				| 'TLSv1.2'
-				| 'TLSv1.3'
-				| undefined) ?? 'TLSv1.2',
-			servername: options.tlsOptions?.servername || undefined,
-		},
-		// 30 s default — für langsame Mobile-Proxies ggf. hochdrehen
-		socketTimeout: options.advanced?.connectionTimeout ?? 30000,
-		disableCompression: options.advanced?.disableCompress ?? false,
-		auth:
-			options.authentication === 'oauth2'
-				? { user: options.user, accessToken: options.accessToken ?? '' }
-				: { user: options.user, pass: options.password ?? '' },
-	};
-
-	const client = new ImapFlow(clientConfig);
-
+async function connect(options: ImapFlowOptions) {
+	const client = new ImapFlow(options);
+	client.on('error', () => client.close());
 	try {
 		await client.connect();
+		return client;
 	} catch (err) {
-		throw new NodeOperationError(
-			context.getNode(),
-			`IMAP connection failed: ${(err as Error).message}`,
-			{ description: 'Check host, port, credentials and TLS settings.' },
-		);
+		client.close();
+		throw err;
 	}
-
-	return client;
 }
-
-/**
- * Sauberes Trennen — schluckt Errors im Disconnect, damit wir beim
- * Aufräumen keinen echten Execution-Error überschreiben.
- */
-export async function safeLogout(client: ImapFlow | undefined): Promise<void> {
+export async function open(context: Context, idle = false) {
+	const type = String(context.getNode().parameters.account || types[0]);
+	if (!types.includes(type)) throw new Error('Unknown IMAP account type');
+	const data = await context.getCredentials<Data>(type);
+	const permissions = policy(data);
+	const opts = { ...config(data, type), disableAutoIdle: !idle };
+	let client: ImapFlow;
+	try {
+		client = await connect(opts);
+	} catch (err) {
+		if (type === types[0] || !err.authenticationFailed)
+			throw new Error('IMAP connection failed. Check host, TLS and credentials.');
+		const oauthTokenData = await context.helpers.refreshOAuth2Token.call(context, type);
+		client = await connect({
+			...config({ ...data, oauthTokenData }, type),
+			disableAutoIdle: !idle,
+		});
+	}
+	return { client, permissions };
+}
+export async function safeLogout(client?: ImapFlow) {
 	if (!client) return;
 	try {
 		await client.logout();
 	} catch {
-		// egal — Socket war evtl. schon zu
+		client.close();
 	}
 }
+export const testImap: ICredentialTestFunction = async function (credential) {
+	try {
+		const client = await connect(config(credential.data || {}, credential.type || types[0]));
+		await safeLogout(client);
+		return { status: 'OK', message: 'Connected to IMAP' };
+	} catch {
+		return {
+			status: 'Error',
+			message: 'Could not connect. Check host, TLS and credentials or reconnect OAuth2.',
+		};
+	}
+};
+export async function folders(this: ILoadOptionsFunctions) {
+	const { client, permissions } = await open(this);
+	try {
+		return (await client.list())
+			.filter((b) => allowed(permissions, b.path) && !b.flags.has('\\Noselect'))
+			.map((b) => ({ name: b.path, value: b.path }));
+	} finally {
+		await safeLogout(client);
+	}
+}
+export async function flags(this: ILoadOptionsFunctions) {
+	const { client, permissions } = await open(this);
+	try {
+		const box = await client.mailboxOpen(
+			checkFolder(permissions, String(this.getCurrentNodeParameter('mailbox') || 'INBOX')),
+			{ readOnly: true },
+		);
+		return [...new Set(['\\Flagged', '\\Seen', ...box.flags, ...(box.permanentFlags || [])])]
+			.filter((x) => !/^\\(?:recent|deleted|\*)$/i.test(x))
+			.map((value) => ({ name: value, value }));
+	} finally {
+		await safeLogout(client);
+	}
+}
+export const methods = { loadOptions: { folders, flags }, credentialTest: { testImap } };

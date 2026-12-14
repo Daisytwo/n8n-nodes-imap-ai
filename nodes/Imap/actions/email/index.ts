@@ -1,308 +1,321 @@
-import type {
-	IExecuteFunctions,
-	IDataObject,
-	IBinaryKeyData,
-	INodeExecutionData,
-} from 'n8n-workflow';
-import { NodeOperationError } from 'n8n-workflow';
-import type { ImapFlow } from 'imapflow';
-import { buildSearchQuery, type SearchInputRaw } from '../../helpers/search';
+import type { IExecuteFunctions, IDataObject, INodeExecutionData } from 'n8n-workflow';
+import type { ImapFlow, FetchMessageObject, SearchObject } from 'imapflow';
+import { simpleParser } from 'mailparser';
+import { buildSearchQuery, type Filters } from '../../helpers/search';
+import { buffer } from 'node:stream/consumers';
+import { Budget, parts, matching, previewPart } from '../../helpers/parts';
+import {
+	integer,
+	select,
+	jsonSafe,
+	checkFolder,
+	names,
+	chunks,
+	type Policy,
+} from '../../helpers/policy';
 import { parseRawEmail } from '../../helpers/parser';
+import { setFlags } from './write';
 
-/**
- * Email-Actions.
- *
- * Warum für AI Agents relevant?
- * - `search` ist das wichtigste Tool: Agent beschreibt in Natural-Language
- *   "finde alle ungelesenen Mails von alice@… seit letzter Woche", das LLM
- *   mapt auf unser Filter-JSON, imapflow macht daraus ein echtes IMAP SEARCH.
- * - `get` liefert strukturierten Body, mit dem LLMs Folgeentscheidungen
- *   treffen (Antworten? Weiterleiten? Archivieren?).
- * - `move` / `flag` / `markRead` sind die klassischen Agent-Aktionen nach
- *   einer Klassifikation ("Rechnung → /Archive/2026/Rechnungen").
- */
-
-async function ensureMailbox(client: ImapFlow, mailbox: string): Promise<void> {
-	if (client.mailbox && (client.mailbox as { path: string }).path === mailbox) return;
-	await client.mailboxOpen(mailbox);
+export interface ReadOptions {
+	limit?: number;
+	offset?: number;
+	newestFirst?: boolean;
+	includeBody?: boolean;
+	includeHeaders?: boolean;
+	includeAttachments?: boolean;
+	markAsRead?: boolean;
+	format?: string;
+	stripHtml?: boolean;
+	stripQuotes?: boolean;
+	stripSignature?: boolean;
+	maxTextLength?: number;
+	otherFolders?: string;
 }
-
-/* ------------------------------------------------------------------ */
-/* Search                                                             */
-/* ------------------------------------------------------------------ */
-
-export async function searchEmails(
-	context: IExecuteFunctions,
+type Hit = { uid: number; mailbox: string; uidValidity: string; arrival: number };
+export function cleanText(text: string, o: ReadOptions) {
+	if (
+		!o.stripQuotes &&
+		!o.stripSignature &&
+		o.maxTextLength === undefined &&
+		o.format !== 'compact'
+	)
+		return text;
+	let s = text.replace(/\r\n/g, '\n');
+	if (o.stripQuotes)
+		s = s
+			.split(/^(?:On .+ wrote:|Am .+ schrieb .+:|-----Original Message-----)\s*$/im)[0]
+			.split('\n')
+			.filter((l) => !/^>/.test(l.trimStart()))
+			.join('\n');
+	if (o.stripSignature) s = s.split(/^-- ?$/m)[0];
+	return s
+		.trim()
+		.slice(
+			0,
+			integer(
+				o.maxTextLength ?? (o.format === 'compact' ? 500 : 10000000),
+				'Text length',
+				1,
+				10000000,
+			),
+		);
+}
+export async function collect(
 	client: ImapFlow,
-	mailbox: string,
-	itemIndex: number,
-): Promise<INodeExecutionData[]> {
-	await ensureMailbox(client, mailbox);
-
-	const filters = context.getNodeParameter(
-		'searchFilters',
-		itemIndex,
-		{},
-	) as SearchInputRaw;
-	const options = context.getNodeParameter('options', itemIndex, {}) as {
-		limit?: number;
-		includeBody?: boolean;
-		includeHeaders?: boolean;
-		newestFirst?: boolean;
-	};
-	const limit = options.limit ?? 50;
-	const includeBody = options.includeBody ?? false;
-	const includeHeaders = options.includeHeaders ?? false;
-	const newestFirst = options.newestFirst ?? true;
-
-	const query = buildSearchQuery(filters);
-	const uids = (await client.search(query, { uid: true })) || [];
-
-	// newest-first = höchste UID zuerst (korreliert i. d. R. mit Datum)
-	const sorted = newestFirst ? [...uids].sort((a, b) => b - a) : uids;
-	const sliced = sorted.slice(0, limit);
-
-	const out: INodeExecutionData[] = [];
-
-	if (sliced.length === 0) {
-		return out;
-	}
-
-	for await (const msg of client.fetch(
-		sliced.map(String).join(','),
-		{
-			uid: true,
-			envelope: true,
-			flags: true,
-			size: true,
-			internalDate: true,
-			// Body nur wenn gewünscht — IMAP round-trip ist teuer
-			source: includeBody,
-			bodyStructure: !includeBody,
-		},
-		{ uid: true },
-	)) {
-		if (includeBody && msg.source) {
-			const { json, binary } = await parseRawEmail(context, msg.source, Number(msg.uid), {
-				includeAttachments: false,
-				includeHeaders,
-				flags: Array.from(msg.flags ?? []),
-			});
-			out.push({ json: json as unknown as IDataObject, binary });
-		} else {
-			// Nur Envelope ohne Body-Parsing
-			const env = msg.envelope;
-			const item: IDataObject = {
-				uid: Number(msg.uid),
-				messageId: env?.messageId,
-				subject: env?.subject,
-				from: env?.from?.map((a) => ({ address: a.address, name: a.name })),
-				to: env?.to?.map((a) => ({ address: a.address, name: a.name })),
-				cc: env?.cc?.map((a) => ({ address: a.address, name: a.name })),
-				date: env?.date ? new Date(env.date).toISOString() : undefined,
-				size: msg.size,
-				flags: Array.from(msg.flags ?? []),
-				internalDate: msg.internalDate ? new Date(msg.internalDate).toISOString() : undefined,
-			};
-			out.push({ json: item });
+	folders: string[],
+	query: SearchObject,
+	f: Filters,
+	o: ReadOptions,
+	limit: number,
+	countOnly = false,
+) {
+	const hits: Hit[] = [];
+	const offset = integer(o.offset ?? 0, 'Offset', 0, 10000000);
+	const direction = o.newestFirst === false ? 1 : -1;
+	const exact = !!(f.hasAttachment || f.filename || f.mimeType);
+	const multi = folders.length > 1;
+	let count = 0;
+	for (const mailbox of folders) {
+		const box = await select(client, mailbox);
+		const uidValidity = String(box.uidValidity);
+		const ids = await client.search(query, { uid: true });
+		if (!ids) throw new Error('The server rejected the IMAP search');
+		if (countOnly && !exact) {
+			count += ids.length;
+			continue;
+		}
+		ids.sort((a, b) => direction * (a - b));
+		if (!exact && !multi) {
+			for (const uid of ids.slice(offset, offset + limit))
+				hits.push({ uid, mailbox, uidValidity, arrival: uid });
+			return { hits, count: ids.length };
+		}
+		for (const group of chunks(ids)) {
+			const byId = new Map<number, number>();
+			for await (const m of client.fetch(
+				group,
+				{ uid: true, bodyStructure: exact, internalDate: multi && !countOnly },
+				{ uid: true },
+			)) {
+				if (exact && !matching(parts(m.bodyStructure), f).length) continue;
+				byId.set(m.uid, m.internalDate ? new Date(m.internalDate).getTime() : 0);
+			}
+			for (const uid of group) {
+				if (!byId.has(uid)) continue;
+				count++;
+				if (countOnly || (!multi && count <= offset)) continue;
+				hits.push({ uid, mailbox, uidValidity, arrival: byId.get(uid)! });
+				if (!multi && hits.length === limit) return { hits, count };
+			}
 		}
 	}
-
-	return out;
+	if (multi)
+		hits.sort(
+			(a, b) =>
+				direction * (a.arrival - b.arrival || a.mailbox.localeCompare(b.mailbox) || a.uid - b.uid),
+		);
+	return { hits: multi ? hits.slice(offset, offset + limit) : hits, count };
 }
-
-/* ------------------------------------------------------------------ */
-/* Get                                                                */
-/* ------------------------------------------------------------------ */
-
-export async function getEmail(
-	context: IExecuteFunctions,
-	client: ImapFlow,
-	mailbox: string,
-	itemIndex: number,
-): Promise<INodeExecutionData> {
-	await ensureMailbox(client, mailbox);
-
-	const uid = context.getNodeParameter('uid', itemIndex) as number;
-	const options = context.getNodeParameter('options', itemIndex, {}) as {
-		includeAttachments?: boolean;
-		includeHeaders?: boolean;
-		markAsRead?: boolean;
-	};
-
-	if (!uid || uid <= 0) {
-		throw new NodeOperationError(context.getNode(), 'UID must be a positive integer', {
-			itemIndex,
-		});
-	}
-
-	const fetched = await client.fetchOne(
+async function thread(client: ImapFlow, uid: number): Promise<SearchObject> {
+	const seed = await client.fetchOne(
 		String(uid),
-		{ uid: true, flags: true, source: true },
+		{ headers: ['Message-ID', 'In-Reply-To', 'References'] },
 		{ uid: true },
 	);
-
-	if (!fetched || !fetched.source) {
-		throw new NodeOperationError(context.getNode(), `No message with UID ${uid} in "${mailbox}"`, {
-			itemIndex,
+	if (!seed || !seed.headers) throw new Error('Cannot read thread headers');
+	const m = await simpleParser(seed.headers);
+	const ids = [
+		...new Set(
+			[m.messageId, m.inReplyTo, ...[m.references || []].flat()].filter((v): v is string => !!v),
+		),
+	].slice(0, 20);
+	if (!ids.length) return { uid: String(uid) };
+	return {
+		or: [
+			{ uid: String(uid) },
+			...ids.flatMap((id) =>
+				['Message-ID', 'In-Reply-To', 'References'].map((key) => ({ header: { [key]: id } })),
+			),
+		],
+	};
+}
+function iso(v?: Date | string) {
+	if (v && Number.isFinite(+new Date(v))) return new Date(v).toISOString();
+	return undefined;
+}
+async function render(
+	ctx: IExecuteFunctions,
+	m: FetchMessageObject,
+	h: Hit,
+	o: ReadOptions,
+	body: boolean,
+	client: ImapFlow,
+	budget: Budget,
+): Promise<INodeExecutionData> {
+	const env = m.envelope;
+	const meta = {
+		uid: h.uid,
+		mailbox: h.mailbox,
+		uidValidity: h.uidValidity,
+		messageId: env?.messageId,
+		from: env?.from,
+		to: env?.to,
+		cc: env?.cc,
+		subject: env?.subject,
+		date: iso(env?.date),
+		internalDate: iso(m.internalDate),
+		size: m.size,
+		flags: Array.from(m.flags || []),
+		attachments: parts(m.bodyStructure),
+	};
+	if (o.format === 'raw') {
+		if (!m.source) throw new Error('Raw message unavailable');
+		return {
+			json: jsonSafe(meta),
+			binary: {
+				data: await ctx.helpers.prepareBinaryData(m.source, h.uid + '.eml', 'message/rfc822'),
+			},
+		};
+	}
+	let json: IDataObject = jsonSafe(meta);
+	let binary: INodeExecutionData['binary'];
+	if (body) {
+		if (!m.source) throw new Error('Message source unavailable');
+		const parsed = await parseRawEmail(ctx, m.source, h.uid, {
+			includeHeaders: o.includeHeaders || o.format === 'full',
+			includeAttachments: o.format !== 'compact' && (o.includeAttachments || o.format === 'full'),
+			flags: meta.flags,
+		});
+		json = jsonSafe({
+			...meta,
+			...parsed.json,
+			attachments: parsed.json.attachments ?? meta.attachments,
+		});
+		binary = parsed.binary;
+		if (o.stripHtml || o.stripQuotes || o.stripSignature || o.maxTextLength) delete json.textHtml;
+		if (json.textPlain) json.textPlain = cleanText(String(json.textPlain), o);
+	} else if (o.includeHeaders && m.headers) {
+		json.headers = Object.fromEntries((await simpleParser(m.headers)).headers.entries());
+	}
+	if (o.format === 'compact') {
+		const part = previewPart(m.bodyStructure);
+		let preview = '';
+		if (part) {
+			const bytes = await buffer(await budget.stream(client, h.uid, part.part || '1'));
+			preview = bytes.toString('utf8');
+			if (part.type.toLowerCase() === 'text/html') {
+				const parsed = await simpleParser(
+					Buffer.concat([Buffer.from('Content-Type: text/html; charset=utf-8\r\n\r\n'), bytes]),
+				);
+				preview = parsed.text || '';
+			}
+		}
+		json = jsonSafe({
+			uid: h.uid,
+			mailbox: h.mailbox,
+			uidValidity: h.uidValidity,
+			from: env?.from?.[0]?.address,
+			subject: json.subject,
+			date: json.date,
+			unread: !meta.flags.includes('\\Seen'),
+			hasAttachments: meta.attachments.length > 0,
+			attachments: meta.attachments,
+			preview: cleanText(preview, o),
 		});
 	}
-
-	const parsed = await parseRawEmail(context, fetched.source, Number(fetched.uid), {
-		includeAttachments: options.includeAttachments ?? false,
-		includeHeaders: options.includeHeaders ?? false,
-		flags: Array.from(fetched.flags ?? []),
-	});
-
-	if (options.markAsRead) {
-		await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
-	}
-
-	const out: INodeExecutionData = { json: parsed.json as unknown as IDataObject };
-	if (parsed.binary) out.binary = parsed.binary as IBinaryKeyData;
-	return out;
+	return { json: jsonSafe(json), ...(binary ? { binary } : {}) };
 }
-
-/* ------------------------------------------------------------------ */
-/* Move / Copy / Delete                                               */
-/* ------------------------------------------------------------------ */
-
-export async function moveEmail(
-	context: IExecuteFunctions,
+export async function read(
+	ctx: IExecuteFunctions,
 	client: ImapFlow,
 	mailbox: string,
-	itemIndex: number,
-): Promise<IDataObject> {
-	await ensureMailbox(client, mailbox);
-	const uid = context.getNodeParameter('uid', itemIndex) as number;
-	const target = context.getNodeParameter('targetFolder', itemIndex) as string;
-
-	const res = await client.messageMove(String(uid), target, { uid: true });
-	return { moved: true, uid, target, result: res as unknown as IDataObject };
-}
-
-export async function copyEmail(
-	context: IExecuteFunctions,
-	client: ImapFlow,
-	mailbox: string,
-	itemIndex: number,
-): Promise<IDataObject> {
-	await ensureMailbox(client, mailbox);
-	const uid = context.getNodeParameter('uid', itemIndex) as number;
-	const target = context.getNodeParameter('targetFolder', itemIndex) as string;
-
-	const res = await client.messageCopy(String(uid), target, { uid: true });
-	return { copied: true, uid, target, result: res as unknown as IDataObject };
-}
-
-export async function deleteEmail(
-	context: IExecuteFunctions,
-	client: ImapFlow,
-	mailbox: string,
-	itemIndex: number,
-): Promise<IDataObject> {
-	await ensureMailbox(client, mailbox);
-	const uid = context.getNodeParameter('uid', itemIndex) as number;
-
-	await client.messageFlagsAdd(String(uid), ['\\Deleted'], { uid: true });
-	// Manche Server (Gmail) brauchen expunge; andere räumen automatisch.
-	try {
-		await client.messageDelete(String(uid), { uid: true });
-	} catch {
-		// Fallback: nur Flag setzen, Server wird bei nächstem expunge löschen
-	}
-	return { deleted: true, uid };
-}
-
-/* ------------------------------------------------------------------ */
-/* Flags                                                              */
-/* ------------------------------------------------------------------ */
-
-export async function markRead(
-	context: IExecuteFunctions,
-	client: ImapFlow,
-	mailbox: string,
-	itemIndex: number,
-): Promise<IDataObject> {
-	await ensureMailbox(client, mailbox);
-	const uid = context.getNodeParameter('uid', itemIndex) as number;
-	await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
-	return { uid, flag: '\\Seen', added: true };
-}
-
-export async function markUnread(
-	context: IExecuteFunctions,
-	client: ImapFlow,
-	mailbox: string,
-	itemIndex: number,
-): Promise<IDataObject> {
-	await ensureMailbox(client, mailbox);
-	const uid = context.getNodeParameter('uid', itemIndex) as number;
-	await client.messageFlagsRemove(String(uid), ['\\Seen'], { uid: true });
-	return { uid, flag: '\\Seen', removed: true };
-}
-
-export async function setFlag(
-	context: IExecuteFunctions,
-	client: ImapFlow,
-	mailbox: string,
-	itemIndex: number,
-): Promise<IDataObject> {
-	await ensureMailbox(client, mailbox);
-	const uid = context.getNodeParameter('uid', itemIndex) as number;
-	const flag = context.getNodeParameter('flag', itemIndex) as string;
-	await client.messageFlagsAdd(String(uid), [flag], { uid: true });
-	return { uid, flag, added: true };
-}
-
-export async function removeFlag(
-	context: IExecuteFunctions,
-	client: ImapFlow,
-	mailbox: string,
-	itemIndex: number,
-): Promise<IDataObject> {
-	await ensureMailbox(client, mailbox);
-	const uid = context.getNodeParameter('uid', itemIndex) as number;
-	const flag = context.getNodeParameter('flag', itemIndex) as string;
-	await client.messageFlagsRemove(String(uid), [flag], { uid: true });
-	return { uid, flag, removed: true };
-}
-
-/* ------------------------------------------------------------------ */
-/* Append                                                             */
-/* ------------------------------------------------------------------ */
-
-export async function appendEmail(
-	context: IExecuteFunctions,
-	client: ImapFlow,
-	mailbox: string,
-	itemIndex: number,
-): Promise<IDataObject> {
-	const source = context.getNodeParameter('appendSource', itemIndex, 'text') as
-		| 'text'
-		| 'binary';
-
-	let raw: Buffer;
-	if (source === 'text') {
-		const txt = context.getNodeParameter('rawMessage', itemIndex) as string;
-		if (!txt) {
-			throw new NodeOperationError(context.getNode(), 'Raw RFC822 message is empty', {
-				itemIndex,
-			});
-		}
-		raw = Buffer.from(txt, 'utf8');
+	op: string,
+	i: number,
+	p: Policy,
+	budget: Budget,
+): Promise<INodeExecutionData[]> {
+	const o = ctx.getNodeParameter('options', i, {}) as ReadOptions;
+	const f = ctx.getNodeParameter('searchFilters', i, {}) as Filters;
+	const limit = op === 'getLatest' ? 1 : Math.min(p.maxResults, integer(o.limit ?? 50, 'Limit'));
+	const validity = String(ctx.getNodeParameter('uidValidity', i, ''));
+	let hits: Hit[];
+	if (op === 'get') {
+		const box = await select(client, mailbox, validity);
+		hits = [
+			{
+				uid: integer(ctx.getNodeParameter('uid', i), 'UID'),
+				uidValidity: String(box.uidValidity),
+				mailbox,
+				arrival: 0,
+			},
+		];
 	} else {
-		const binProp = context.getNodeParameter('binaryProperty', itemIndex, 'data') as string;
-		const bin = context.helpers.assertBinaryData(itemIndex, binProp);
-		raw = await context.helpers.getBinaryDataBuffer(itemIndex, binProp);
-		if (!bin) {
-			throw new NodeOperationError(
-				context.getNode(),
-				`No binary property "${binProp}" on input item`,
-			);
+		const folders = [...new Set([mailbox, ...names(o.otherFolders || '')])].map((x) =>
+			checkFolder(p, x),
+		);
+		if (op === 'getThread') await select(client, mailbox, validity);
+		const query =
+			op === 'getThread'
+				? await thread(client, integer(ctx.getNodeParameter('uid', i), 'UID'))
+				: buildSearchQuery(f);
+		const result = await collect(
+			client,
+			folders,
+			query,
+			f,
+			op === 'getLatest' ? { ...o, newestFirst: true, offset: 0 } : o,
+			limit,
+			op === 'count',
+		);
+		if (op === 'count') return [{ json: { count: result.count, folders } }];
+		hits = result.hits;
+	}
+	const body =
+		o.format !== 'metadata' &&
+		o.format !== 'compact' &&
+		(op === 'get' || !!o.includeBody || ['raw', 'full'].includes(o.format || ''));
+	const out = new Map<Hit, INodeExecutionData>();
+	for (const folder of new Set(hits.map((h) => h.mailbox))) {
+		const local = hits.filter((h) => h.mailbox === folder);
+		await select(client, folder, local[0].uidValidity);
+		for (const batch of chunks(local, body ? 10 : 100)) {
+			const ids = batch.map((h) => h.uid);
+			if (body) {
+				const measured = new Set<number>();
+				for await (const m of client.fetch(ids, { size: true, uid: true }, { uid: true })) {
+					if (m.size === undefined) throw new Error('Missing message size');
+					measured.add(m.uid);
+					budget.take(m.size);
+				}
+				if (ids.some((id) => !measured.has(id))) throw new Error('Cannot verify all message sizes');
+			}
+			const messages = new Map<number, FetchMessageObject>();
+			for await (const m of client.fetch(
+				ids,
+				{
+					uid: true,
+					envelope: true,
+					internalDate: true,
+					flags: true,
+					size: true,
+					bodyStructure: true,
+					source: body,
+					headers: !body && o.format !== 'compact' && !!o.includeHeaders,
+				},
+				{ uid: true },
+			))
+				messages.set(m.uid, m);
+			for (const hit of batch) {
+				const msg = messages.get(hit.uid);
+				if (!msg) throw new Error('Message unavailable. Search again.');
+				const item = await render(ctx, msg, hit, o, body, client, budget);
+				if (op === 'get' && o.markAsRead) {
+					item.json.flags = (await setFlags(client, [hit.uid], '\\Seen', true)).get(hit.uid)!;
+					if (o.format === 'compact') item.json.unread = false;
+				}
+				out.set(hit, item);
+			}
 		}
 	}
-
-	const res = await client.append(mailbox, raw);
-	return { appended: true, mailbox, result: res as unknown as IDataObject };
+	return hits.map((h) => out.get(h)!);
 }

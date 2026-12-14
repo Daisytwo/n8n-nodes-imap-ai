@@ -42,6 +42,7 @@ export async function mailboxStatus(
 		uidValidity: true,
 		highestModseq: true,
 	});
+	if (!s) throw new Error('IMAP STATUS failed');
 	return { mailbox: name, ...(s as unknown as IDataObject) };
 }
 

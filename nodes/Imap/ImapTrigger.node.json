@@ -1,0 +1,7 @@
+{
+ "node":"n8n-nodes-imap-ai.imapTrigger",
+ "nodeVersion":"1.0",
+ "codexVersion":"1.0",
+ "categories":["Communication","Productivity"],
+ "resources":{"primaryDocumentation":[{"url":"https://github.com/Daisytwo/n8n-nodes-imap-ai#trigger"}]}
+}

@@ -1,0 +1,118 @@
+import ICAL from 'ical.js';
+import type { ImapFlow } from 'imapflow';
+import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
+import { parts, Budget } from '../../helpers/parts';
+import { integer, jsonSafe } from '../../helpers/policy';
+
+export function events(text: string, known?: number) {
+	const root = new ICAL.Component(ICAL.parse(text.replace(/^\uFEFF/, '')));
+	if (root.name !== 'vcalendar') throw new Error('Expected VCALENDAR');
+	const method = String(root.getFirstPropertyValue('method') || '').toUpperCase();
+	return root.getAllSubcomponents('vevent').map((c) => {
+		const e = new ICAL.Event(c);
+		if (!e.uid) throw new Error('Missing calendar event UID');
+		const status = String(c.getFirstPropertyValue('status') || '').toUpperCase();
+		const cancelled = method === 'CANCEL' || status === 'CANCELLED';
+		const sequence = e.sequence || 0;
+		const stale = known !== undefined && sequence < known;
+		const isUpdate =
+			!cancelled && ['REQUEST', 'PUBLISH', ''].includes(method) && sequence > (known ?? 0);
+		const start = c.hasProperty('dtstart') ? e.startDate : undefined;
+		const end = start ? e.endDate : undefined;
+		return {
+			eventUid: e.uid,
+			summary: e.summary,
+			description: e.description,
+			location: e.location,
+			method,
+			status,
+			organizer: e.organizer,
+			attendees: e.attendees.map((a) => String(a.getFirstValue())),
+			sequence,
+			recurrenceId: e.recurrenceId?.toString(),
+			rrule: c.getFirstPropertyValue('rrule')?.toString(),
+			start: start?.toString(),
+			end: end?.toString(),
+			allDay: start?.isDate ?? false,
+			timezone:
+				c.getFirstProperty('dtstart')?.getParameter('tzid') ||
+				(start?.zone.tzid === 'UTC' ? 'UTC' : ''),
+			isUpdate,
+			cancelled,
+			stale,
+		};
+	});
+}
+export async function calendar(
+	ctx: IExecuteFunctions,
+	client: ImapFlow,
+	mailbox: string,
+	uid: number,
+	op: string,
+	index: number,
+	budget: Budget,
+	limit: number,
+) {
+	const m = await client.fetchOne(String(uid), { bodyStructure: true }, { uid: true });
+	if (!m) throw new Error('Message unavailable');
+	const seq = ctx.getNodeParameter('knownSequence', index, -1);
+	const known = seq === -1 ? undefined : integer(seq, 'Known sequence', 0);
+	const attachments = parts(m.bodyStructure).filter(
+		(a) =>
+			['text/calendar', 'application/ics', 'application/icalendar'].includes(a.contentType) ||
+			/\.ics$/i.test(a.filename),
+	);
+	const out: INodeExecutionData[] = [];
+	const seen = new Set<string>();
+	for (const file of attachments) {
+		const stream = await budget.stream(client, uid, file.part);
+		const chunks: Buffer[] = [];
+		for await (const chunk of stream) chunks.push(chunk);
+		const bytes = Buffer.concat(chunks);
+		const base = {
+			uid,
+			mailbox,
+			part: file.part,
+			uidValidity: client.mailbox && String(client.mailbox.uidValidity),
+		};
+		if (op === 'extractIcs') {
+			out.push({
+				json: jsonSafe(base),
+				binary: {
+					data: await ctx.helpers.prepareBinaryData(
+						bytes,
+						'invitation-' + file.part + '.ics',
+						'text/calendar',
+					),
+				},
+			});
+		} else {
+			for (const e of events(bytes.toString('utf8'), known)) {
+				const key = JSON.stringify([e.eventUid, e.recurrenceId, e.sequence, e.method, e.cancelled]);
+				if (seen.has(key)) continue;
+				seen.add(key);
+				if (op === 'detectUpdate' || op === 'detectCancellation') {
+					out.push({
+						json: jsonSafe({
+							...base,
+							eventUid: e.eventUid,
+							sequence: e.sequence,
+							recurrenceId: e.recurrenceId,
+							stale: e.stale,
+							detected: op === 'detectUpdate' ? e.isUpdate : e.cancelled,
+						}),
+					});
+				} else
+					out.push({
+						json: jsonSafe({
+							...base,
+							...e,
+							...(op === 'extractInvitation' ? { ics: bytes.toString('utf8') } : {}),
+						}),
+					});
+			}
+		}
+		if (out.length >= limit) break;
+	}
+	return out.slice(0, limit);
+}

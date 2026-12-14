@@ -5,47 +5,68 @@ import type {
 	INodeTypeDescription,
 } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
+import { account, credentials, methods, open, safeLogout } from './helpers/connection';
+import { properties } from './descriptions';
+import { allowed, authorize, checkFolder, integer, jsonSafe, select } from './helpers/policy';
+import { Budget } from './helpers/parts';
+import * as boxes from './actions/mailbox';
+import { read, type ReadOptions } from './actions/email';
+import { write } from './actions/email/write';
+import { download } from './actions/download';
+import { calendar } from './actions/calendar';
 
-import {
-	resourceDescription,
-	emailOperations,
-	mailboxOperations,
-	downloadOperations,
-	mailboxField,
-	uidField,
-	targetFolderField,
-	flagField,
-	searchFilters,
-	searchOptions,
-	getOptions,
-	mailboxNameField,
-	mailboxNewNameField,
-	appendSourceField,
-	appendRawField,
-	appendBinaryField,
-	downloadAttachmentFilter,
-} from './descriptions';
-
-import { createImapClient, safeLogout } from './helpers/connection';
-
-import * as mailboxActions from './actions/mailbox';
-import * as emailActions from './actions/email';
-import * as downloadActions from './actions/download';
-
-/**
- * Imap Node — mit AI Agent Tool-Support (`usableAsTool: true`).
- *
- * Design-Entscheidungen:
- * 1. **Router-Pattern**: Ein einziger `execute()` öffnet EINE Verbindung pro
- *    Execute-Lauf und iteriert über alle Input-Items. So reduzieren wir bei
- *    Bulk-Runs (z. B. 200 UIDs → 200 Move-Operationen) die Connection-Overhead
- *    von 200× TCP+TLS+Auth auf 1×.
- * 2. **continueOnFail**: Pro Item gefangen — Agent-Workflows scheitern sonst
- *    an einer einzelnen Mail.
- * 3. **usableAsTool**: Resource+Operation+Parameter sind alle mit AI-lesbaren
- *    Descriptions versehen, sodass das LLM im AI-Agent-Node die passende
- *    Operation auswählen kann.
- */
+export async function route(
+	ctx: IExecuteFunctions,
+	session: Awaited<ReturnType<typeof open>>,
+	i: number,
+): Promise<INodeExecutionData[]> {
+	const { client, permissions: p } = session;
+	const param = (name: string, defaultValue = '') =>
+		String(ctx.getNodeParameter(name, i, defaultValue));
+	const op = param('operation');
+	const resource = param('resource');
+	authorize(p, resource, op, ctx.getNodeParameter('confirmDelete', i, false) === true);
+	if (resource === 'mailbox') {
+		if (op === 'list')
+			return (await boxes.listMailboxes(client))
+				.filter((b) => allowed(p, String(b.path)))
+				.slice(0, p.maxResults)
+				.map((json) => ({ json }));
+		if (op === 'testConnection') return [{ json: await boxes.testConnection(client) }];
+		const name = checkFolder(p, param('mailboxName'));
+		switch (op) {
+			case 'create':
+				return [{ json: await boxes.createMailbox(client, name) }];
+			case 'rename':
+				return [
+					{ json: await boxes.renameMailbox(client, name, checkFolder(p, param('newName'))) },
+				];
+			case 'status':
+				return [{ json: await boxes.mailboxStatus(ctx, client, name) }];
+			case 'quota':
+				return [{ json: await boxes.mailboxQuota(ctx, client, name) }];
+			case 'delete':
+				return [{ json: await boxes.deleteMailbox(client, name) }];
+			default:
+				throw new NodeOperationError(ctx.getNode(), 'Unknown mailbox action');
+		}
+	}
+	const mailbox = op === 'saveDraft' ? '' : checkFolder(p, param('mailbox', 'INBOX'));
+	const budget = new Budget(p.maxBytes);
+	if (resource === 'email') {
+		if (op === 'get' && (ctx.getNodeParameter('options', i, {}) as ReadOptions).markAsRead)
+			authorize(p, resource, 'markRead');
+		if (['search', 'get', 'getThread', 'getLatest', 'count'].includes(op))
+			return read(ctx, client, mailbox, op, i, p, budget);
+		return [{ json: await write(ctx, client, mailbox, op, i, p) }];
+	}
+	const uid = integer(param('uid'), 'UID');
+	await select(client, mailbox, param('uidValidity'));
+	if (resource === 'download') return [await download(ctx, client, mailbox, uid, op, i, budget)];
+	if (resource === 'calendar')
+		return calendar(ctx, client, mailbox, uid, op, i, budget, p.maxResults);
+	throw new NodeOperationError(ctx.getNode(), 'Unsupported resource');
+}
 export class Imap implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'IMAP (AI)',
@@ -54,167 +75,38 @@ export class Imap implements INodeType {
 		group: ['transform'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description:
-			'Read, search, move, flag and download emails from any IMAP server. Fully usable as a tool from AI Agent nodes.',
-		defaults: {
-			name: 'IMAP (AI)',
-		},
-		// NodeConnectionType.Main ist der Standard-Datenfluss. Für AI-Tool-
-		// Verwendung reicht Main; der AI Agent Node hängt sich automatisch an,
-		// wenn `usableAsTool: true` gesetzt ist.
+		description: 'Search and manage messages, files and calendar invitations via IMAP',
+		defaults: { name: 'IMAP (AI)' },
 		inputs: ['main'],
 		outputs: ['main'],
 		usableAsTool: true,
-		credentials: [
-			{
-				name: 'imapApi',
-				required: true,
-			},
-		],
-		properties: [
-			resourceDescription,
-			mailboxOperations,
-			emailOperations,
-			downloadOperations,
-			mailboxField,
-			mailboxNameField,
-			mailboxNewNameField,
-			uidField,
-			targetFolderField,
-			flagField,
-			searchFilters,
-			searchOptions,
-			getOptions,
-			appendSourceField,
-			appendRawField,
-			appendBinaryField,
-			downloadAttachmentFilter,
-		],
+		credentials,
+		properties: [account, ...properties],
 	};
-
-	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
-		const items = this.getInputData();
-		const returnData: INodeExecutionData[] = [];
-
-		const client = await createImapClient(this);
-
+	methods = methods;
+	async execute(this: IExecuteFunctions) {
+		const inputs = this.getInputData();
+		const out: INodeExecutionData[] = [];
+		let session: Awaited<ReturnType<typeof open>> | undefined;
 		try {
-			for (let i = 0; i < items.length; i++) {
+			for (let i = 0; i < inputs.length; i++) {
 				try {
-					const resource = this.getNodeParameter('resource', i) as string;
-					const operation = this.getNodeParameter('operation', i) as string;
-
-					if (resource === 'mailbox') {
-						if (operation === 'list') {
-							const boxes = await mailboxActions.listMailboxes(client);
-							for (const b of boxes) returnData.push({ json: b });
-						} else if (operation === 'status') {
-							const name = this.getNodeParameter('mailboxName', i) as string;
-							returnData.push({
-								json: await mailboxActions.mailboxStatus(this, client, name),
-							});
-						} else if (operation === 'quota') {
-							const name = this.getNodeParameter('mailboxName', i) as string;
-							returnData.push({
-								json: await mailboxActions.mailboxQuota(this, client, name),
-							});
-						} else if (operation === 'create') {
-							const name = this.getNodeParameter('mailboxName', i) as string;
-							returnData.push({ json: await mailboxActions.createMailbox(client, name) });
-						} else if (operation === 'rename') {
-							const from = this.getNodeParameter('mailboxName', i) as string;
-							const to = this.getNodeParameter('newName', i) as string;
-							returnData.push({ json: await mailboxActions.renameMailbox(client, from, to) });
-						} else if (operation === 'delete') {
-							const name = this.getNodeParameter('mailboxName', i) as string;
-							returnData.push({ json: await mailboxActions.deleteMailbox(client, name) });
-						} else if (operation === 'testConnection') {
-							returnData.push({ json: await mailboxActions.testConnection(client) });
-						} else {
-							throw new NodeOperationError(
-								this.getNode(),
-								`Unknown mailbox operation "${operation}"`,
-								{ itemIndex: i },
-							);
-						}
-					} else if (resource === 'email') {
-						const mailbox = this.getNodeParameter('mailbox', i, 'INBOX') as string;
-
-						if (operation === 'search') {
-							const results = await emailActions.searchEmails(this, client, mailbox, i);
-							returnData.push(...results);
-						} else if (operation === 'get') {
-							returnData.push(await emailActions.getEmail(this, client, mailbox, i));
-						} else if (operation === 'move') {
-							returnData.push({
-								json: await emailActions.moveEmail(this, client, mailbox, i),
-							});
-						} else if (operation === 'copy') {
-							returnData.push({
-								json: await emailActions.copyEmail(this, client, mailbox, i),
-							});
-						} else if (operation === 'delete') {
-							returnData.push({
-								json: await emailActions.deleteEmail(this, client, mailbox, i),
-							});
-						} else if (operation === 'markRead') {
-							returnData.push({ json: await emailActions.markRead(this, client, mailbox, i) });
-						} else if (operation === 'markUnread') {
-							returnData.push({
-								json: await emailActions.markUnread(this, client, mailbox, i),
-							});
-						} else if (operation === 'flag') {
-							returnData.push({ json: await emailActions.setFlag(this, client, mailbox, i) });
-						} else if (operation === 'unflag') {
-							returnData.push({
-								json: await emailActions.removeFlag(this, client, mailbox, i),
-							});
-						} else if (operation === 'append') {
-							returnData.push({
-								json: await emailActions.appendEmail(this, client, mailbox, i),
-							});
-						} else {
-							throw new NodeOperationError(
-								this.getNode(),
-								`Unknown email operation "${operation}"`,
-								{ itemIndex: i },
-							);
-						}
-					} else if (resource === 'download') {
-						const mailbox = this.getNodeParameter('mailbox', i, 'INBOX') as string;
-						if (operation === 'downloadAttachments') {
-							returnData.push(
-								await downloadActions.downloadAttachments(this, client, mailbox, i),
-							);
-						} else if (operation === 'downloadEml') {
-							returnData.push(await downloadActions.downloadEml(this, client, mailbox, i));
-						} else {
-							throw new NodeOperationError(
-								this.getNode(),
-								`Unknown download operation "${operation}"`,
-								{ itemIndex: i },
-							);
-						}
-					} else {
-						throw new NodeOperationError(this.getNode(), `Unknown resource "${resource}"`, {
-							itemIndex: i,
-						});
-					}
+					session ??= await open(this);
+					for (const item of await route(this, session, i))
+						out.push({ ...item, json: jsonSafe(item.json), pairedItem: { item: i } });
 				} catch (err) {
-					if (this.continueOnFail()) {
-						returnData.push({
-							json: { error: (err as Error).message },
-							pairedItem: { item: i },
-						});
-						continue;
+					if (!this.continueOnFail())
+						throw new NodeOperationError(this.getNode(), err as Error, { itemIndex: i });
+					out.push({ json: { error: (err as Error).message }, pairedItem: { item: i } });
+					if (session && !session.client.usable) {
+						await safeLogout(session.client);
+						session = undefined;
 					}
-					throw err;
 				}
 			}
 		} finally {
-			await safeLogout(client);
+			await safeLogout(session?.client);
 		}
-
-		return [returnData];
+		return [out];
 	}
 }
