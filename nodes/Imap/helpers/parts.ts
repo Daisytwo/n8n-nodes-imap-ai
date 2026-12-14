@@ -17,6 +17,7 @@ export function parts(node?: MessageStructureObject): Part[] {
 		filename ||
 		contentType === 'text/calendar' ||
 		contentType === 'application/ics' ||
+		contentType === 'application/icalendar' ||
 		contentType === 'message/rfc822'
 	)
 		return [

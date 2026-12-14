@@ -1,5 +1,5 @@
 {
-  "name": "IMAP · Check invitations for CalDAV Pro",
+  "name": "IMAP → CalDAV Pro · Review each change",
   "nodes": [
     {
       "id": "bdaefbe2-3df8-4491-8ac0-c9258d0efe2b",
@@ -20,12 +20,12 @@
     },
     {
       "id": "6d28b035-460a-4c6c-8711-cc1be62e4418",
-      "name": "Meeting details",
+      "name": "Prepare calendar sync",
       "type": "n8n-nodes-imap-ai.imap",
       "typeVersion": 1,
       "parameters": {
         "resource": "calendar",
-        "operation": "meetingDetails",
+        "operation": "prepareSync",
         "mailbox": "={{ $json.mailbox }}",
         "uid": "={{ $json.uid }}",
         "uidValidity": "={{ $json.uidValidity }}"
@@ -33,12 +33,44 @@
       "position": [
         420,
         200
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "bbb09463-fb97-454d-8547-f2783bd293a7",
+      "name": "One invitation at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "position": [
+        680,
+        200
       ]
     },
     {
+      "id": "1db6bf24-e165-4ac3-9369-c43616da0761",
+      "name": "Preview invitation",
+      "type": "n8n-nodes-caldav-pro.calDav",
+      "typeVersion": 1,
+      "parameters": {
+        "resource": "event",
+        "operation": "previewInvitation",
+        "calendar": "__DEFAULT__",
+        "invitationIcs": "={{ $json.invitationIcs }}"
+      },
+      "position": [
+        940,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
       "id": "77d4b43d-7b06-4169-9fa6-42ee9924b1fa",
-      "name": "New single invitations",
-      "type": "n8n-nodes-base.filter",
+      "name": "Requires review",
+      "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "parameters": {
         "conditions": {
@@ -51,7 +83,7 @@
           "conditions": [
             {
               "id": "6e327878-056a-4307-b889-3396a0f0a1c7",
-              "leftValue": "={{ $json.method === 'REQUEST' && !$json.cancelled && !$json.isUpdate && !$json.recurrenceId && !$json.rrule && !!$json.start && !!$json.end && !!$json.summary }}",
+              "leftValue": "={{ $json.requiresApproval === true && $json.conflicts?.length === 0 }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -65,35 +97,117 @@
         "options": {}
       },
       "position": [
-        680,
+        1180,
+        300
+      ]
+    },
+    {
+      "id": "8a4952c2-7db4-445a-86a6-aa7d3d64aab0",
+      "name": "Review snapshot",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        1420,
         200
       ]
     },
     {
+      "id": "2fa2d3b3-6020-41f0-b95e-f70de154b96f",
+      "name": "Request approval",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "parameters": {
+        "resource": "email",
+        "operation": "sendAndWait",
+        "fromEmail": "calendar@example.invalid",
+        "toEmail": "reviewer@example.invalid",
+        "subject": "={{ \"Kalenderfreigabe · \" + $json.action + ($json.series ? \" · Serie\" : \"\") }}",
+        "message": "=Bitte prüfe die folgenden Angaben aus einer eingegangenen Einladung. Bei einer Löschung wird der verwaltete Kalendereintrag entfernt. Prüfe Absender und Organisator unabhängig.\nAktion {{ $json.action }}\nKalender {{ $json.calendarName }}\nGanze Serie {{ $json.series && ['update','delete'].includes($json.action) ? 'Ja' : 'Nein' }}\nGeprüfte Zeitfenster {{ $json.slotsChecked }} {{ $json.checkedUntil || '' }}\nOrganisator laut Einladung {{ $json.organizer }}\nBisher {{ JSON.stringify($json.before || {}) }}\nVorgeschlagene Änderungen {{ JSON.stringify($json.changes) }}\nTermin-ID {{ $json.eventUid }}\nVersionsnummer {{ $json.sequence }}",
+        "responseType": "approval",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Freigeben",
+            "disapproveLabel": "Ablehnen"
+          }
+        },
+        "options": {
+          "appendAttribution": false,
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 24,
+              "resumeUnit": "hours"
+            }
+          }
+        }
+      },
+      "position": [
+        1660,
+        200
+      ],
+      "webhookId": "72c64391-caa4-4833-b0b7-d3b2c78f950d"
+    },
+    {
       "id": "e3701d38-485e-42c5-ba3a-9b608de66e77",
-      "name": "Create after review",
+      "name": "Apply approved change",
       "type": "n8n-nodes-caldav-pro.calDav",
       "typeVersion": 1,
       "parameters": {
         "resource": "event",
-        "operation": "create",
+        "operation": "applyInvitation",
         "calendar": "__DEFAULT__",
-        "summary": "={{ $json.summary }}",
-        "start": "={{ $json.start }}",
-        "end": "={{ $json.end }}",
-        "additionalFields": {
-          "uid": "={{ $json.eventUid }}",
-          "location": "={{ $json.location }}",
-          "description": "={{ $json.description }}",
-          "allDay": "={{ $json.allDay }}",
-          "timezone": "={{ $json.timezone }}"
-        }
+        "invitationIcs": "={{ $('Review snapshot').first(0, $runIndex).json.invitationIcs }}",
+        "reviewId": "={{ $('Review snapshot').first(0, $runIndex).json.reviewId }}",
+        "approved": "={{ $json.data?.approved === true }}",
+        "allowConflicts": false,
+        "allowDelete": true,
+        "entireSeries": true
       },
       "position": [
-        960,
+        1920,
         200
       ],
-      "disabled": true
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "8269d084-73bf-484c-a18e-1124aea15d70",
+      "name": "Skipped or conflicting",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        1420,
+        490
+      ]
+    },
+    {
+      "id": "efbd0035-d3c5-4912-8496-09503ab0217b",
+      "name": "Results",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        950,
+        60
+      ]
+    },
+    {
+      "id": "1e18fe06-0631-4c6e-9329-659c66368122",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "### Vor dem Aktivieren\nIMAP, CalDAV Pro 3.6 und SMTP einrichten. In beiden CalDAV-Nodes denselben Kalender wählen. Beide Beispieladressen durch feste, eigene Adressen ersetzen. Die Freigabe gilt auch für Absagen und ganze Serien. Konflikte gehen in den unteren Zweig.",
+        "color": 5,
+        "width": 470,
+        "height": 190
+      },
+      "position": [
+        140,
+        -30
+      ]
     }
   ],
   "connections": {
@@ -101,29 +215,109 @@
       "main": [
         [
           {
-            "node": "Meeting details",
+            "node": "Prepare calendar sync",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Meeting details": {
+    "Prepare calendar sync": {
       "main": [
         [
           {
-            "node": "New single invitations",
+            "node": "One invitation at a time",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "New single invitations": {
+    "One invitation at a time": {
       "main": [
         [
           {
-            "node": "Create after review",
+            "node": "Results",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Preview invitation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preview invitation": {
+      "main": [
+        [
+          {
+            "node": "Requires review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Requires review": {
+      "main": [
+        [
+          {
+            "node": "Review snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skipped or conflicting",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Review snapshot": {
+      "main": [
+        [
+          {
+            "node": "Request approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request approval": {
+      "main": [
+        [
+          {
+            "node": "Apply approved change",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply approved change": {
+      "main": [
+        [
+          {
+            "node": "One invitation at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skipped or conflicting": {
+      "main": [
+        [
+          {
+            "node": "One invitation at a time",
             "type": "main",
             "index": 0
           }

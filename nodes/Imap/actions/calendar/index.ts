@@ -1,3 +1,4 @@
+import { invitations } from './sync';
 import ICAL from 'ical.js';
 import type { ImapFlow } from 'imapflow';
 import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
@@ -67,7 +68,13 @@ export async function calendar(
 	for (const file of attachments) {
 		const stream = await budget.stream(client, uid, file.part);
 		const chunks: Buffer[] = [];
-		for await (const chunk of stream) chunks.push(chunk);
+		let size = 0;
+		for await (const chunk of stream) {
+			size += chunk.length;
+			if (op === 'prepareSync' && size > 2 * 1024 * 1024)
+				throw new Error('Invitations for CalDAV Sync are limited to 2 MiB');
+			chunks.push(chunk);
+		}
 		const bytes = Buffer.concat(chunks);
 		const base = {
 			uid,
@@ -75,7 +82,14 @@ export async function calendar(
 			part: file.part,
 			uidValidity: client.mailbox && String(client.mailbox.uidValidity),
 		};
-		if (op === 'extractIcs') {
+		if (op === 'prepareSync') {
+			for (const group of invitations(bytes.toString('utf8'))) {
+				if (seen.has(group.invitationIcs)) continue;
+				seen.add(group.invitationIcs);
+				out.push({ json: jsonSafe({ ...base, ...group }) });
+				if (out.length > limit) throw new Error('Too many invitations for this credential');
+			}
+		} else if (op === 'extractIcs') {
 			out.push({
 				json: jsonSafe(base),
 				binary: {
@@ -112,7 +126,7 @@ export async function calendar(
 					});
 			}
 		}
-		if (out.length >= limit) break;
+		if (op !== 'prepareSync' && out.length >= limit) break;
 	}
 	return out.slice(0, limit);
 }

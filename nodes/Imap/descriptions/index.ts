@@ -78,6 +78,7 @@ const uidOps = [
 	'downloadAttachments',
 	'downloadEml',
 	'listAttachments',
+	'prepareSync',
 	'extractInvitation',
 	'extractIcs',
 	'meetingDetails',
@@ -210,6 +211,10 @@ export const properties: INodeProperties[] = [
 		downloadEml: ['Download EML', 'Download the original message as an EML file'],
 	}),
 	operations('calendar', 'meetingDetails', {
+		prepareSync: [
+			'Prepare CalDAV Sync',
+			'Group an invitation and its exceptions by calendar UID for CalDAV Pro',
+		],
 		extractInvitation: [
 			'Extract Calendar Invitation',
 			'Read calendar events with their original ICS text',
