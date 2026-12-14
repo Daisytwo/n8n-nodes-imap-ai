@@ -18,6 +18,7 @@ const server = spawn(
 	'java',
 	[
 		'-Dgreenmail.setup.test.imaps',
+		'-Dgreenmail.startup.timeout=60000',
 		'-Dgreenmail.hostname=127.0.0.1',
 		'-Dgreenmail.users=demo:demo@localhost',
 		'-jar',
@@ -106,17 +107,25 @@ const parts = [
 	ics,
 	'--mm--',
 ].join('\r\n');
-let trigger;
-try {
-	for (let k = 0; k < 60; k++) {
-		if (server.exitCode !== null) throw new Error('GreenMail did not start');
+async function waitForGreenMail() {
+	// JVM startup precedes GreenMail's own timeout on a cold CI runner.
+	const deadline = Date.now() + 90000;
+	while (Date.now() < deadline) {
+		if (server.exitCode !== null || server.signalCode !== null) {
+			throw new Error('GreenMail exited before IMAPS became ready');
+		}
 		if (
 			(await node.methods.credentialTest.testImap({ data: credentials, type: 'imapApi' }))
 				.status === 'OK'
 		)
-			break;
-		await delay(200);
+			return;
+		await delay(500);
 	}
+	throw new Error('GreenMail did not accept IMAPS logins within 90 seconds');
+}
+let trigger;
+try {
+	await waitForGreenMail();
 	await one('testConnection', {}, 'mailbox');
 	await run(
 		'create',
@@ -221,7 +230,7 @@ try {
 	for (const mode of ['idle', 'poll']) {
 		trigger = await start(mode);
 		const uid = (await one('append', { rawMessage: email(mode) })).json.uid;
-		for (let k = 0; k < 80 && !emitted.length; k++) await delay(100);
+		for (let k = 0; k < 200 && !emitted.length; k++) await delay(100);
 		assert.deepEqual(
 			emitted.splice(0).map((e) => [e.json.mailbox, e.json.uid]),
 			[['INBOX', uid]],
