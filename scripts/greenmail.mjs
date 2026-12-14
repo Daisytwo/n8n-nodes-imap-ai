@@ -67,6 +67,8 @@ const ics = [
 	'PRODID:-//Test//EN',
 	'BEGIN:VEVENT',
 	'UID:meeting-1',
+	'ORGANIZER:mailto:demo@localhost.test',
+	'DTSTAMP:20261010T100000Z',
 	'SEQUENCE:2',
 	'DTSTART:20270101T120000Z',
 	'DTEND:20270101T130000Z',
@@ -239,6 +241,10 @@ try {
 		trigger = undefined;
 	}
 	console.log('GreenMail IMAPS integration passed');
+	if (process.env.TEST_CALDAV === '1') {
+		const { testCalendars } = await import('./caldav.mjs');
+		await testCalendars(one, email, parts, ics);
+	}
 } finally {
 	try {
 		if (trigger) await trigger.closeFunction();

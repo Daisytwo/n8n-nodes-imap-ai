@@ -2,7 +2,7 @@
 
 [Deutsch](README.de.md) · [Examples](examples) · [Changelog](CHANGELOG.md)
 
-Search a mailbox, pass selected attachments to another node, or let an AI assistant read a short message preview. This self-hosted n8n package contains **IMAP (AI)** with 34 operations and **IMAP AI Trigger** with six event types.
+Search a mailbox, pass selected attachments to another node, or let an AI assistant read a short message preview. This self-hosted n8n package contains **IMAP (AI)** with 35 operations and **IMAP AI Trigger** with six event types.
 
 ## Start with a read-only workflow
 
@@ -52,7 +52,7 @@ Each group links to screenshots from the n8n editor with a test mailbox.
 | [Flags and drafts](docs/write.png) | Flag, Unflag, Mark Read, Mark Unread, Bulk Mark Read, Save Draft, Append |
 | [Mailbox](docs/folders.png) | List, Status, Quota, Test Connection, Create, Rename, Delete |
 | [Download](docs/files.png) | List Attachments, Download Attachments, Download EML |
-| [Calendar Invitation](docs/invites.png) | Extract Calendar Invitation, Extract ICS, Get Meeting Details, Detect Meeting Update, Detect Meeting Cancellation |
+| [Calendar Invitation](docs/invites.png) | Extract Calendar Invitation, Extract ICS, Get Meeting Details, Detect Meeting Update, Detect Meeting Cancellation, Prepare CalDAV Sync |
 
 ### Search and read
 
@@ -91,12 +91,27 @@ The active workflow stores cursors in n8n node static data. Manual tests start f
 ## Examples
 
 - [Mail assistant](examples/assistant.json) provides separate search, read, folder and attachment tools. The write tools for move, star and trash are routed through human review in chat. Choose model and IMAP credentials after import. Give only the Trash tool Full Access if needed. Review mail content before sending it to a model.
-- [CalDAV Pro](examples/calendar.json) extracts meeting data and filters for new, single invitations. Install [CalDAV Pro](https://github.com/Daisytwo/n8n-nodes-caldav-pro), choose a calendar and review the mapping before enabling Create. Compare `eventUid`, recurrence ID and sequence with stored events before applying changes or cancellations. The example never applies updates automatically.
+- [CalDAV Pro](examples/calendar.json) reviews incoming invitations and requests approval by email before writing.
 - [Paperless-ngx](examples/paperless.json) selects PDFs and emits one item per file. Replace the example URL, select an HTTP Header Auth credential, and review the document destination before enabling upload.
 
-The example workflows are inactive. External calendar creation and document upload are disabled. The red credential markers in the imported assistant disappear after you choose credentials.
+The example workflows are inactive. Document upload is also disabled. The red credential markers in the imported assistant disappear after you choose credentials.
 
 ![Seven IMAP tools with a separate human review step for writes](docs/assistant.png)
+
+## Calendar approval workflow
+
+Install both **IMAP AI 1.0.0-rc.1** and [CalDAV Pro **3.6.0**](https://github.com/Daisytwo/n8n-nodes-caldav-pro) from the respective GitHub Actions package artifacts in one test instance. Extract the ZIPs, install the two tarballs under the n8n user folder's `nodes` directory and restart n8n.
+
+1. Import [calendar.json](examples/calendar.json). Choose read-only IMAP credentials on the trigger and calendar reader. Use a test folder and a message arriving after activation.
+2. Select the same writable target calendar and credentials on both CalDAV nodes. Set the workflow time zone for all-day and floating dates.
+3. Configure SMTP on **Request Approval**. Replace both `.invalid` addresses with fixed addresses you control. The reviewer must be able to reach the n8n webhook. Keep the approval mailbox private.
+4. Start with a declined test invitation. Try approval next. Each invitation has a 24-hour review period. The template permits an approved cancellation to delete a managed copy, including a whole series. Turn off **Allow Delete** or **Entire Series** to narrow that scope.
+
+**Prepare CalDAV Sync** groups exceptions and masters by UID. Each calendar part can have up to 250 VEVENTs and 2 MiB. The bridge handles REQUEST, PUBLISH and CANCEL with a mailto organizer. Verify the sender separately. An organizer field alone cannot establish identity.
+
+The preview checks exact UIDs across visible calendars. Only managed personal copies with a matching organizer are updated or removed. The workflow sends no RSVP. CalDAV Pro uses SEQUENCE and DTSTAMP to compare revisions and EXDATE to exclude a cancelled instance. Successful active executions remember a deleted revision for 366 days. The **Skipped or conflicting** branch includes duplicate UIDs, stale messages and overlaps. Look at **Results** for decisions and errors. The review ID binds the decision to one preview. A changed revision or conflicting calendar state requires a fresh review.
+
+Conflict checking covers 366 days from the later of today (UTC) or the first event for daily, weekly, monthly and yearly recurrence. Detached changes are checked at their new times. High-frequency rules, THISANDFUTURE and ambiguous matches require manual review. Matching uses the UID, so two different UIDs with identical titles remain distinct.
 
 ## Local development
 
@@ -114,6 +129,8 @@ npm pack
 Install the resulting tarball into the `nodes` directory in a disposable self-hosted n8n user folder and restart n8n. Use the same Node.js runtime as the target instance. The CI matrix builds against 1.x and 2.x versions of n8n-workflow.
 
 For an isolated IMAPS test, use Java 21 and download [GreenMail standalone 2.1.3](https://repo.maven.apache.org/maven2/com/icegreen/greenmail-standalone/2.1.3/greenmail-standalone-2.1.3.jar) as `greenmail.jar` in this directory. Run `npm run test:imap` after build. The script checks the jar checksum, starts a loopback test server on ports 3993 and 8080 and stops it on exit. Use free ports and disposable fixtures.
+
+For the local cross-node test, build CalDAV Pro 3.6.0 in a separate directory, install `Radicale==3.9.3` in an active Python environment and run `CALDAV_DIR=/path/to/caldav TEST_CALDAV=1 npm run test:imap`. It starts a disposable loopback calendar server.
 
 For release automation, set up npm trusted publishing for `Daisytwo/n8n-nodes-imap-ai` with the workflow `publish.yml`. A published GitHub Release tagged `v<package version>` runs verification before publishing with provenance. A normal push or pull request does not publish.
 

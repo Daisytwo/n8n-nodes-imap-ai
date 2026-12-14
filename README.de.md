@@ -2,7 +2,7 @@
 
 [English](README.md) · [Beispielworkflows](examples) · [Änderungen](CHANGELOG.md)
 
-Das Paket enthält **IMAP (AI)** mit 34 Operationen und den **IMAP AI Trigger** mit sechs Ereignissen. Du kannst damit Postfächer durchsuchen, ausgewählte Dateien verarbeiten und Termine aus Einladungen lesen.
+Das Paket enthält **IMAP (AI)** mit 35 Operationen und den **IMAP AI Trigger** mit sechs Ereignissen. Du kannst damit Postfächer durchsuchen, ausgewählte Dateien verarbeiten und Termine aus Einladungen lesen.
 
 ## Einstieg
 
@@ -46,7 +46,7 @@ Bei **Allowed Folders** kommt ein vollständiger Pfad in jede Zeile. Leer bedeut
 | [Markierungen und Entwürfe](docs/write.png) | Flag setzen und entfernen, gelesen oder ungelesen markieren, mehrere Nachrichten als gelesen markieren, Entwurf speichern und RFC822 hinzufügen |
 | [Ordner](docs/folders.png) | Auflisten, Status, Speicherkontingent, Verbindungstest, erstellen, umbenennen und löschen |
 | [Downloads](docs/files.png) | Anhänge auflisten oder herunterladen und EML exportieren |
-| [Einladungen](docs/invites.png) | Einladung mit ICS-Text extrahieren, ICS-Datei abrufen, Termindaten lesen, Änderung und Absage erkennen |
+| [Einladungen](docs/invites.png) | Einladung mit ICS-Text extrahieren, ICS-Datei abrufen, Termindaten lesen, Änderung und Absage erkennen, CalDAV-Abgleich vorbereiten |
 
 ### Suche und Ausgabe
 
@@ -81,12 +81,32 @@ Aktive Workflows verwenden den statischen Node-Speicher von n8n. Manuelle Tests 
 ## Vorlagen
 
 - [KI-Assistent](examples/assistant.json) bietet sieben Werkzeuge. Verschieben, Markieren und Papierkorb brauchen eine Freigabe im Chat. Wähle das Sprachmodell und für jedes Werkzeug passende Zugangsdaten. Prüfe vorab, welche E-Mail-Daten an das Modell gehen dürfen.
-- [CalDAV Pro](examples/calendar.json) liest Termine und filtert auf neue, einzelne Einladungen. Installiere [CalDAV Pro](https://github.com/Daisytwo/n8n-nodes-caldav-pro) und prüfe den Kalender. Gleiche bei Änderungen und Absagen `eventUid`, Wiederholungs-ID und Versionsnummer mit dem vorhandenen Termin ab.
+- [CalDAV Pro](examples/calendar.json) prüft Kalendereinladungen und fragt vor Änderungen per E-Mail nach deiner Freigabe.
 - [Paperless-ngx](examples/paperless.json) trennt PDFs in einzelne Items auf. Ersetze die Beispieladresse und richte HTTP Header Auth ein.
 
-Alle Vorlagen sind inaktiv. Terminerstellung und Dokumentenupload sind zusätzlich deaktiviert. Rote Hinweise im Beispielbild markieren noch fehlende Zugangsdaten.
+Alle Vorlagen sind inaktiv. Der Dokumentenupload ist zusätzlich deaktiviert. Rote Hinweise im Beispielbild markieren noch fehlende Zugangsdaten.
 
 ![Werkzeuge mit Freigabe im Chat](docs/assistant.png)
+
+## Kalenderfreigabe einrichten
+
+Die [Vorlage](examples/calendar.json) verbindet IMAP AI **1.0.0-rc.1** mit [CalDAV Pro **3.6.0**](https://github.com/Daisytwo/n8n-nodes-caldav-pro). Beide Pakete liegen als Installationsarchive in den erfolgreichen GitHub-Actions-Läufen. Die Versionsnummern beziehen sich auf den Quellcode. Die Vorlagen enthalten keine Zugangsdaten.
+
+1. Entpacke die beiden ZIP-Downloads. Installiere die enthaltenen TGZ-Dateien in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
+2. Importiere die Vorlage und wähle für den Trigger und **Prepare Calendar Sync** ein IMAP-Konto mit Leserechten. Beginne mit einem Testordner. Der Trigger beachtet nur Nachrichten, die nach der Aktivierung eintreffen.
+3. Verwende in **Preview Invitation** und **Apply Approved Change** dieselben CalDAV-Zugangsdaten und denselben beschreibbaren Zielkalender. Kontrolliere die Zeitzone des Workflows.
+4. Hinterlege in **Request Approval** deine SMTP-Zugangsdaten und ersetze beide Adressen mit der Endung `.invalid` durch feste eigene Adressen. Nur die vorgesehene Person sollte das Freigabepostfach lesen. Für die Antwort muss sie die n8n-Webhook-Adresse erreichen können.
+5. Prüfe mit einer Testeinladung zuerst **Ablehnen**, dann **Freigeben**. Die Vorlage wartet bis zu 24 Stunden je Entscheidung. Eine genehmigte Absage darf auch den gesamten verwalteten Termin löschen. Deaktiviere dafür bei Bedarf **Allow Delete** und **Entire Series**.
+
+### Was geprüft wird
+
+**Prepare CalDAV Sync** gruppiert zusammengehörige Termine und Ausnahmen nach UID. Pro Kalenderteil gelten höchstens 2 MiB und 250 VEVENT-Einträge. Die Vorlage verarbeitet REQUEST, PUBLISH und CANCEL mit Organisatoradresse. Eine solche Adresse in einer Einladung ist kein Nachweis der Absenderidentität. Prüfe den Absender vor der Freigabe.
+
+CalDAV Pro vergleicht alle für das Konto sichtbaren Kalender. Es erstellt lokale Kopien ohne Teilnehmerbenachrichtigung und aktualisiert oder entfernt nur selbst verwaltete Einträge mit passender UID und Organisatoradresse. Die Version ergibt sich aus SEQUENCE und bei Gleichstand aus DTSTAMP. Eine abgesagte Wiederholung erhält einen EXDATE-Eintrag. Nach einer genehmigten Löschung merkt sich der aktive Workflow die Version bei erfolgreicher Ausführung für 366 Tage.
+
+Der Zweig **Skipped or conflicting** sammelt unter anderem Duplikate, veraltete Versionen und Überschneidungen. **Results** zeigt die Entscheidungen und Fehler der Ausführung. Die Freigabe gilt für die konkrete Vorschau. Ändert sich der Stand vor dem Schreiben, ist eine neue Prüfung nötig. Ein Konflikt wird in der Vorlage nie automatisch übergangen.
+
+Für tägliche, wöchentliche, monatliche und jährliche Serien umfasst die Konfliktprüfung 366 Tage ab dem ersten Termin oder dem heutigen UTC-Tag, falls die Serie schon begonnen hat. Einzelne verschobene Termine werden an ihrem neuen Zeitpunkt geprüft. Hochfrequente Regeln, Änderungen ab einem Stichtag mit THISANDFUTURE und mehrdeutige Zuordnungen erfordern eine manuelle Prüfung. Duplikate werden anhand der UID erkannt. Unterschiedliche UIDs mit gleichem Titel gelten als unterschiedliche Termine.
 
 ## Entwicklung
 
@@ -102,6 +122,8 @@ npm pack
 ```
 
 Installiere das erzeugte npm-Archiv im `nodes`-Verzeichnis einer n8n-Testinstanz und starte sie neu. Für den IMAPS-Test benötigst du Java 21 und [GreenMail 2.1.3](https://repo.maven.apache.org/maven2/com/icegreen/greenmail-standalone/2.1.3/greenmail-standalone-2.1.3.jar) als `greenmail.jar`. Starte nach dem Build `npm run test:imap`. Das Skript prüft die Datei und startet einen temporären lokalen Server auf den Ports 3993 und 8080.
+
+Für den gemeinsamen Test erstelle den Build von CalDAV Pro 3.6.0 in einem zweiten Verzeichnis, installiere `Radicale==3.9.3` in einer aktiven Python-Umgebung und starte `CALDAV_DIR=/pfad/zu/caldav TEST_CALDAV=1 npm run test:imap`. Die Tests erstellen einen lokalen Testkalender.
 
 Für npm-Veröffentlichungen muss Trusted Publishing mit `publish.yml` im npm-Projekt eingerichtet sein. Ein veröffentlichtes GitHub-Release mit passendem Versions-Tag startet die Prüfungen und anschließend die Veröffentlichung.
 

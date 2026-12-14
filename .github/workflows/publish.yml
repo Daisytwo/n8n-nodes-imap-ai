@@ -22,4 +22,9 @@ jobs:
       - name: Match release tag to package version
         run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
       - run: npm ci
-      - run: npm publish --access public --provenance
+      - name: Keep release candidates off the stable npm tag
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag=latest
+          if [[ "$version" == *-* || "${{ github.event.release.prerelease }}" == "true" ]]; then tag=next; fi
+          npm publish --access public --provenance --tag "$tag"

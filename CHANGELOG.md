@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.2.0 — Unreleased
+## 1.0.0-rc.1 — Unreleased
+
+- Prepare CalDAV Sync groups each UID with its detached instances and time zones.
+- Replace the single-event draft with a per-invitation review workflow for CalDAV Pro 3.6.0. It handles create, update and cancellation after approval and routes conflicts and duplicates to a separate branch.
+- Test both nodes together against disposable GreenMail and Radicale servers. Only a published release starts npm publishing. Prereleases use the next tag.
+
+## 0.2.0 — Development snapshot
 
 ### Migration
 

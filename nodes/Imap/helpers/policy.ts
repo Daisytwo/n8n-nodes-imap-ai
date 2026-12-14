@@ -51,6 +51,7 @@ export function authorize(p: Policy, resource: string, op: string, confirm = fal
 		email: ['get', 'search', 'getLatest', 'getThread', 'count'],
 		download: ['listAttachments', 'downloadAttachments', 'downloadEml'],
 		calendar: [
+			'prepareSync',
 			'extractInvitation',
 			'extractIcs',
 			'meetingDetails',
