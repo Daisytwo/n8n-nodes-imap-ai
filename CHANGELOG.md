@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.0.2 — 2026-12-15
 
 - Read calendar text reported as US-ASCII as UTF-8 and fall back to the labelled encoding only if it is not valid UTF-8. Dovecot reports US-ASCII for invitations that declare no charset, so 1.0.1 garbled their umlauts without an error.
+- Document and test the calendar approval workflow with CalDAV Pro 4.2.0.
 
 ## 1.0.1 — 2026-12-15
 
