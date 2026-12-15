@@ -1,0 +1,235 @@
+import { it, expect, vi } from 'vitest';
+import { Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
+import type { IExecuteFunctions } from 'n8n-workflow';
+import type { ImapFlow } from 'imapflow';
+import { route } from '../nodes/Imap/Imap.node';
+import { policy } from '../nodes/Imap/helpers/policy';
+import { ImapGoogleOAuth2Api } from '../credentials/ImapGoogleOAuth2Api.credentials';
+import { ImapMicrosoftOAuth2Api } from '../credentials/ImapMicrosoftOAuth2Api.credentials';
+
+const mailbox = { path: 'INBOX', uidValidity: 12n };
+const defaultInput = { mailboxName: 'Sales', uid: 7, uidValidity: '12', targetFolder: 'Archive' };
+const raw = Buffer.from(
+	'Subject: Example\r\nContent-Type: application/pdf; name="offer.pdf"\r\nContent-Disposition: attachment; filename="offer.pdf"\r\n\r\n%PDF',
+);
+function invoke(
+	resource: string,
+	operation: string,
+	client: object,
+	params: Record<string, unknown> = {},
+	version = 2,
+	profile: Record<string, unknown> = {},
+) {
+	const values: Record<string, unknown> = { ...defaultInput, resource, operation, ...params };
+	const ctx = {
+		getNode: () => ({ name: 'Test', typeVersion: version }),
+		getNodeParameter: (name: string, _index: number, def: unknown) => values[name] ?? def,
+		helpers: {
+			prepareBinaryData: async (data: Readable | Buffer, fileName: string, mimeType: string) => ({
+				data: Buffer.isBuffer(data) ? data : await buffer(data),
+				fileName,
+				mimeType,
+			}),
+			getBinaryDataBuffer: async () => raw,
+		},
+	} as unknown as IExecuteFunctions;
+	return route(
+		ctx,
+		{
+			client: { mailbox, ...client } as ImapFlow,
+			permissions: policy({ profile: 'full', ...profile }),
+		},
+		0,
+	);
+}
+it.each([new ImapGoogleOAuth2Api(), new ImapMicrosoftOAuth2Api()])(
+	'keeps read only defaults for $name',
+	(c) => {
+		const defaults = Object.fromEntries(c.properties.map((p) => [p.name, p.default]));
+		expect(defaults.profile).toBe('readOnly');
+		expect(defaults.authUrl).toContain(
+			c.name.includes('Google') ? 'accounts.google.com' : 'login.microsoftonline.com',
+		);
+		expect(defaults.scope).toMatch(/mail.google|IMAP/);
+	},
+);
+it('lists only permitted mailboxes and returns capabilities', async () => {
+	const client = {
+		list: async () => [{ path: 'INBOX', flags: new Set(['visible']) }, { path: 'Other' }],
+		capabilities: new Map([['IDLE', true]]),
+		authenticated: true,
+	};
+	expect(await invoke('mailbox', 'list', client, {}, 2, { allowedFolders: 'INBOX' })).toMatchObject(
+		[{ json: { path: 'INBOX', flags: ['visible'] } }],
+	);
+	expect(await invoke('mailbox', 'testConnection', client)).toMatchObject([
+		{ json: { success: true, capabilities: ['IDLE'] } },
+	]);
+});
+it('reports mailbox status and quota with unsupported and failed cases', async () => {
+	const call = (op: string, client: object) => invoke('mailbox', op, client);
+	expect((await call('status', { status: async () => ({ messages: 3 }) }))[0].json).toMatchObject({
+		messages: 3,
+		mailbox: 'Sales',
+	});
+	await expect(call('status', { status: async () => false })).rejects.toThrow('STATUS');
+	for (const supported of [true, false]) {
+		const [row] = await call('quota', {
+			getQuota: async () => (supported ? { limit: 20 } : false),
+		});
+		expect(row.json.supported).toBe(supported);
+	}
+	await expect(
+		call('quota', {
+			getQuota: async () => {
+				throw new Error('offline');
+			},
+		}),
+	).rejects.toThrow('Quota query failed');
+});
+it('routes folder creation, rename and confirmed deletion', async () => {
+	const client = { mailboxCreate: vi.fn(), mailboxRename: vi.fn(), mailboxDelete: vi.fn() };
+	await invoke('mailbox', 'create', client);
+	await invoke('mailbox', 'rename', client, { newName: 'Old' });
+	await expect(invoke('mailbox', 'delete', client)).rejects.toThrow('confirmation');
+	expect(client.mailboxDelete).not.toHaveBeenCalled();
+	await invoke('mailbox', 'delete', client, { confirmDelete: true });
+	expect(client.mailboxCreate).toHaveBeenCalledWith('Sales');
+	expect(client.mailboxRename).toHaveBeenCalledWith('Sales', 'Old');
+	expect(client.mailboxDelete).toHaveBeenCalledWith('Sales');
+});
+const part = { type: 'application/pdf', part: '2', parameters: { name: 'sale/offer.pdf' } };
+function files() {
+	return {
+		fetchOne: vi.fn(async () => ({
+			size: raw.length,
+			bodyStructure: part,
+			envelope: { subject: 'Test / mail' },
+		})),
+		download: vi.fn(async (_id: string, part?: string) => ({
+			content: Readable.from([part ? Buffer.from('%PDF') : raw]),
+		})),
+	};
+}
+it('lists parts without downloading and streams only matched parts', async () => {
+	const c = files();
+	const [list] = await invoke('download', 'listAttachments', c);
+	expect(list.json.attachmentCount).toBe(1);
+	const [none] = await invoke('download', 'downloadAttachments', c, {
+		attachmentFilter: { mimeType: 'image/*' },
+	});
+	expect(none.binary).toBeUndefined();
+	expect(c.download).not.toHaveBeenCalled();
+	const [match] = await invoke('download', 'downloadAttachments', c);
+	expect(match.binary?.attachment_0).toMatchObject({
+		fileName: 'sale_offer.pdf',
+		data: Buffer.from('%PDF'),
+	});
+	expect(match.json.attachments).toMatchObject([{ part: '2', binaryKey: 'attachment_0' }]);
+});
+it('preserves EML and v1 binary output and enforces size before downloading', async () => {
+	const c = files();
+	const [eml] = await invoke('download', 'downloadEml', c);
+	expect(eml.binary?.data).toMatchObject({
+		data: raw,
+		mimeType: 'message/rfc822',
+		fileName: 'Test_mail.eml',
+	});
+	const [legacy] = await invoke('download', 'downloadAttachments', c, {}, 1);
+	expect(legacy.binary?.attachment_0.fileName).toBe('offer.pdf');
+	for (const op of ['downloadEml', 'downloadAttachments']) {
+		await expect(
+			invoke('download', op, { fetchOne: async () => ({ size: 30 * 1024 * 1024 }) }, {}, 1),
+		).rejects.toThrow('size limit');
+	}
+	await expect(invoke('download', 'downloadEml', { fetchOne: async () => false })).rejects.toThrow(
+		'not found',
+	);
+});
+it('builds a draft in the special folder and appends binary messages', async () => {
+	const c = {
+		list: async () => [{ specialUse: '\\Drafts', path: 'Drafts' }],
+		append: vi.fn(async () => ({ uid: 42 })),
+	};
+	const [draft] = await invoke('email', 'saveDraft', c, {
+		draftTo: 'to@example.org',
+		draftSubject: 'Meeting',
+		draftBody: 'Body',
+		targetFolder: '',
+	});
+	expect(draft.json).toMatchObject({ mailbox: 'Drafts', draft: true, uid: 42 });
+	expect(c.append).toHaveBeenCalledWith('Drafts', expect.any(Buffer), ['\\Draft']);
+	await invoke('email', 'append', c, { appendSource: 'binary' });
+	expect(c.append).toHaveBeenCalledWith('INBOX', raw, []);
+	await expect(invoke('email', 'append', c)).rejects.toThrow('Empty');
+	await expect(
+		invoke('email', 'append', { append: async () => false }, { rawMessage: 'test' }),
+	).rejects.toThrow('not confirmed');
+});
+function writer() {
+	return {
+		capabilities: new Set(['UIDPLUS']),
+		search: vi.fn().mockResolvedValueOnce([7]).mockResolvedValue([]),
+		messageDelete: vi.fn(async () => true),
+		messageCopy: vi.fn(async () => ({ uidMap: new Map([[7, 12]]) })),
+		messageMove: vi.fn(async () => ({ uidMap: new Map([[7, 12]]) })),
+	};
+}
+it('requires a verified copy for fallback moves', async () => {
+	const c = writer();
+	const [move] = await invoke('email', 'move', c);
+	expect(move.json.moved).toBe(true);
+	expect(c.messageDelete).toHaveBeenCalledWith([7], { uid: true });
+	const missing = writer();
+	missing.messageCopy.mockResolvedValue({ uidMap: new Map() });
+	await expect(invoke('email', 'move', missing)).rejects.toThrow('Source kept');
+	expect(missing.messageDelete).not.toHaveBeenCalled();
+});
+it('uses MOVE when supported and marks copies with no mapping unconfirmed', async () => {
+	const c = writer();
+	c.capabilities.add('MOVE');
+	expect((await invoke('email', 'bulkMove', c, { uids: '7' }))[0].json.moved).toBe(true);
+	expect(c.messageMove).toHaveBeenCalledOnce();
+	const [copy] = await invoke('email', 'copy', { ...writer(), messageCopy: async () => ({}) });
+	expect(copy.json).toMatchObject({ copied: null, status: 'unconfirmed' });
+});
+it('refuses transfers to disallowed targets and detects missing source UIDs', async () => {
+	const c = { ...writer(), list: async () => [{ specialUse: '\\Trash', path: 'Archive' }] };
+	await expect(invoke('email', 'move', c, {}, 2, { profile: 'assistant' })).rejects.toThrow(
+		'Full Access',
+	);
+	expect(c.messageCopy).not.toHaveBeenCalled();
+	await expect(invoke('email', 'copy', { search: async () => [] })).rejects.toThrow('do not exist');
+	await expect(
+		invoke('email', 'archive', { ...writer(), list: async () => [] }, { targetFolder: '' }),
+	).rejects.toThrow('special-use');
+});
+it('checks removal after permanent deletion', async () => {
+	expect(
+		(await invoke('email', 'delete', writer(), { confirmDelete: true }))[0].json,
+	).toMatchObject({ expunged: true, deleted: true });
+	await expect(
+		invoke('email', 'delete', { ...writer(), search: async () => [7] }, { confirmDelete: true }),
+	).rejects.toThrow('remain');
+});
+it.each(['flag', 'unflag', 'markRead', 'markUnread', 'bulkMarkRead'])(
+	'confirms %s with flags from the server',
+	async (op) => {
+		const flag = op.toLowerCase().includes('flag') ? '\\Flagged' : '\\Seen';
+		const add = !['unflag', 'markUnread'].includes(op);
+		const c = {
+			...writer(),
+			messageFlagsAdd: vi.fn(async () => true),
+			messageFlagsRemove: vi.fn(async () => true),
+			async *fetch() {
+				yield { uid: 7, flags: new Set(add ? [flag] : []) };
+			},
+		};
+		const [row] = await invoke('email', op, c, { flag, uids: '7' });
+		expect(row.json).toMatchObject({ flag, [add ? 'added' : 'removed']: true });
+		expect(add ? c.messageFlagsAdd : c.messageFlagsRemove).toHaveBeenCalledWith([7], [flag], {
+			uid: true,
+		});
+	},
+);

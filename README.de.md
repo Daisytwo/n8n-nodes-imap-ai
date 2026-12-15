@@ -4,7 +4,7 @@
 
 Das Paket enthält **IMAP (AI)** mit 35 Operationen und den **IMAP AI Trigger** mit sechs Ereignissen. Du kannst damit Postfächer durchsuchen, ausgewählte Dateien verarbeiten und Termine aus Einladungen lesen.
 
-**Installation** · Für Version **1.0.0** gib in n8n unter **Einstellungen → Community Nodes** den Paketnamen [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) ein. Das GitHub-Repository heißt `n8n-nodes-imap-ai`. Wenn du bereits Version 0.4.0 verwendest, lies vor dem Update die [Hinweise zum Umstieg](#umstieg-von-npm-040).
+**Installation** · Für Version **1.0.1** gib in n8n unter **Einstellungen → Community Nodes** den Paketnamen [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) ein. Das GitHub-Repository heißt `n8n-nodes-imap-ai`. Wenn du bereits Version 0.4.0 verwendest, lies vor dem Update die [Hinweise zum Umstieg](#umstieg-von-npm-040).
 
 ## Einstieg
 
@@ -83,6 +83,10 @@ Endgültiges Löschen von Nachrichten erfordert UIDPLUS. Beim Verschieben ohne M
 
 ## Trigger
 
+**Trigger der Node-Version 1** · Überschreitet eine Nachricht beim Laden von Text, Kopfzeilen oder Anhängen das Größenlimit, gibt der Trigger die Metadaten mit `contentSkipped: true`, `skipReason: "sizeLimitExceeded"` und `maxBytes` aus. Prüfe `{{ $json.contentSkipped === true }}` in einer IF-Node vor der Inhaltsverarbeitung. Der Trigger verarbeitet die nächste Nachricht weiter. Bei Verbindungsfehlern versucht er es erneut.
+
+**Kalendereinladungen** · Die Node liest den im MIME-Teil angegebenen Zeichensatz und verwendet ohne Angabe UTF-8. Bei unbekannter oder ungültiger Kodierung stoppt das Einlesen dieser Einladung. Mit **Extract ICS** erhältst du die unveränderten Dateidaten.
+
 Der [IMAP AI Trigger](docs/trigger.png) unterstützt neue E-Mails, neue ungelesene E-Mails, neue Anhänge, entfernte Nachrichten, geänderte Markierungen und allgemeine Ordneränderungen. Je überwachtem Ordner entsteht eine Verbindung. IDLE wird durch regelmäßige Prüfungen ergänzt. Alternativ kannst du reines Polling wählen. Verbindungsabbrüche führen zu erneuten Verbindungsversuchen mit wachsendem Abstand.
 
 Bei der ersten Aktivierung und nach einem Wechsel von UIDVALIDITY wird der vorhandene Bestand als Ausgangspunkt übernommen. Löschungen und Markierungsänderungen erkennt die Node durch Vergleiche des Ordnerbestands. Das benötigt bei großen Ordnern entsprechend mehr Ressourcen. Änderungen zwischen zwei Prüfungen können zusammenfallen.
@@ -101,9 +105,9 @@ Alle Vorlagen sind inaktiv. Der Dokumentenupload ist zusätzlich deaktiviert. Ro
 
 ## Kalenderfreigabe einrichten
 
-Die [Vorlage](examples/calendar.json) verbindet **n8n-nodes-imap-agent 1.0.0** mit [CalDAV Pro **4.1.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.1.0). Die Vorlage enthält keine Zugangsdaten.
+Die [Vorlage](examples/calendar.json) verbindet **n8n-nodes-imap-agent 1.0.1** mit [CalDAV Pro **4.1.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.1.0). Die Vorlage enthält keine Zugangsdaten.
 
-1. Installiere `n8n-nodes-imap-agent@1.0.0` und `n8n-nodes-caldav-pro@4.1.0` in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
+1. Installiere `n8n-nodes-imap-agent@1.0.1` und `n8n-nodes-caldav-pro@4.1.0` in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
 2. Importiere die Vorlage und wähle für den Trigger und **Prepare Calendar Sync** ein IMAP-Konto mit Leserechten. Beginne mit einem Testordner. Der Trigger beachtet nur Nachrichten, die nach der Aktivierung eintreffen.
 3. Verwende in **Preview Invitation** und **Apply Approved Change** dieselben CalDAV-Zugangsdaten und denselben beschreibbaren Zielkalender. Kontrolliere die Zeitzone des Workflows. Für einen Test ohne Schreibzugriff aktiviere **Dry Run** in **Apply Approved Change** und deaktiviere die Option erst nach der Prüfung.
 4. Hinterlege in **Request Approval** deine SMTP-Zugangsdaten und ersetze beide Adressen mit der Endung `.invalid` durch feste eigene Adressen. Nur die vorgesehene Person sollte das Freigabepostfach lesen. Für die Antwort muss sie die n8n-Webhook-Adresse erreichen können.
@@ -136,6 +140,6 @@ Installiere das erzeugte npm-Archiv im `nodes`-Verzeichnis einer n8n-Testinstanz
 
 Für den gemeinsamen Test erstelle den Build von CalDAV Pro 4.1.0 in einem zweiten Verzeichnis, installiere `Radicale==3.9.3` in einer aktiven Python-Umgebung und starte `CALDAV_DIR=/pfad/zu/caldav TEST_CALDAV=1 npm run test:imap`. Die Tests erstellen einen lokalen Testkalender.
 
-Für Veröffentlichungen richte Trusted Publishing im npm-Paket `n8n-nodes-imap-agent` für das GitHub-Repository `Daisytwo/n8n-nodes-imap-ai` und den Workflow `publish.yml` ein. Vorabversionen erhalten den npm-Tag `next`. Ein veröffentlichtes GitHub-Release mit passendem Versions-Tag startet die Prüfungen und anschließend die Veröffentlichung.
+Mit `npm run test:coverage` prüfst du die Mindestabdeckung von 90 % der Quellcodezeilen. Richte in npm Trusted Publishing für `Daisytwo/n8n-nodes-imap-ai` und `publish.yml` ein. Für stabile Releases aktualisiere die Paketversion und verwende beim Merge in `main` genau den Commit-Titel `Release n8n-nodes-imap-agent <Version> [publish npm]`. Nach erfolgreichen Tests erstellt der Workflow Tag und GitHub-Release und veröffentlicht das getestete Paket mit Herkunftsnachweis unter `latest`. Alternativ startet ein veröffentlichtes GitHub-Release mit passendem Tag `v<Version>` den Workflow. Vorabversionen erhalten `next`.
 
 [MIT-Lizenz](LICENSE)

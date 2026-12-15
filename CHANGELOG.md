@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1 — 2026-12-15
+
+- Version 1 triggers emit metadata and a size warning for oversized messages and continue with subsequent arrivals. Network failures remain retryable.
+- Decode calendar text using its MIME charset for meeting details and CalDAV. Preserve original bytes for ICS downloads.
+- Explain common IMAP connection failures without logging server responses. Fetch envelopes only for new arrivals during change scans and process quoted replies line by line.
+- Update ImapFlow, Mailparser and Nodemailer. Add regression tests, local IMAPS cases and a 90% line coverage threshold.
+- Publish the tested archive with npm provenance from GitHub Actions on explicitly marked stable release merges or published GitHub releases.
+
 ## 1.0.0 — 2026-12-15
 
 - Restore the published npm name `n8n-nodes-imap-agent` across metadata, workflow examples and release checks. Keep the GitHub repository name.

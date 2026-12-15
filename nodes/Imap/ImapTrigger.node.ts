@@ -7,7 +7,14 @@ import type {
 	ITriggerResponse,
 } from 'n8n-workflow';
 import type { ImapFlow } from 'imapflow';
-import { account, credentials, methods, open, safeLogout } from './helpers/connection';
+import {
+	account,
+	credentials,
+	methods,
+	open,
+	safeLogout,
+	failureReason,
+} from './helpers/connection';
 import { checkFolder, integer, names, chunks } from './helpers/policy';
 import { scan, type Cursor } from './helpers/watch';
 import { triggerV1, forVersion } from './descriptions';
@@ -33,8 +40,10 @@ async function watch(
 	let running = false;
 	let dirty = false;
 	let failures = 0;
+	let lastFailure = '';
 	let batch = 1;
 	let maxBytes = 0;
+	let stage = 'connecting';
 	function schedule(ms: number) {
 		if (stopped) return;
 		clearTimeout(timer);
@@ -50,6 +59,7 @@ async function watch(
 		dirty = false;
 		try {
 			if (!client?.usable) {
+				stage = 'connecting';
 				const session = await open(ctx, idle);
 				client = session.client;
 				if (stopped) {
@@ -67,6 +77,7 @@ async function watch(
 						ctx.getNode(),
 						'The server does not support IDLE. Select Auto or Poll.',
 					);
+				stage = 'opening the folder';
 				await client.mailboxOpen(checkFolder(session.permissions, folder), { readOnly: true });
 				if (idle) {
 					client.on('exists', wake);
@@ -78,6 +89,7 @@ async function watch(
 				}
 				client.once('close', wake);
 			}
+			stage = 'checking for changes';
 			const { state, items } = await scan(
 				client,
 				folder,
@@ -85,6 +97,7 @@ async function watch(
 				(data[key] as unknown as Cursor | undefined) ?? (legacy ? cursorV1(data) : undefined),
 				!!legacy,
 			);
+			stage = 'reading message content';
 			const rows = legacy
 				? await itemsV1(ctx, client, items, legacy, maxBytes)
 				: items.map((json) => ({ json }));
@@ -96,6 +109,7 @@ async function watch(
 			data[key] = state as unknown as IDataObject;
 			for (const chunk of chunks(rows, batch)) ctx.emit([chunk]);
 			failures = 0;
+			lastFailure = '';
 			schedule(dirty ? 300 : interval);
 		} catch (error) {
 			const failed = client;
@@ -104,7 +118,9 @@ async function watch(
 			if (first) throw error;
 			if (!stopped) {
 				failures++;
-				if (failures === 1) ctx.logger.warn('IMAP sync interrupted. Reconnecting automatically.');
+				const reason = 'IMAP sync interrupted while ' + stage + '. ' + failureReason(error);
+				if (reason !== lastFailure) ctx.logger.warn(reason + ' Reconnecting automatically.');
+				lastFailure = reason;
 				schedule(Math.min(60000, 1000 * 2 ** Math.min(6, failures)));
 			}
 		} finally {
