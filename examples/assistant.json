@@ -85,8 +85,8 @@
     {
       "id": "f11b6fc0-7283-45c5-8bf2-78976b319453",
       "name": "List Folders",
-      "type": "n8n-nodes-imap-ai.imapTool",
-      "typeVersion": 1,
+      "type": "n8n-nodes-imap-agent.imapTool",
+      "typeVersion": 2,
       "parameters": {
         "account": "imapApi",
         "resource": "mailbox",
@@ -100,8 +100,8 @@
     {
       "id": "0b0bd154-ce5c-49d4-91f5-5e6d41d66b8e",
       "name": "Search Emails",
-      "type": "n8n-nodes-imap-ai.imapTool",
-      "typeVersion": 1,
+      "type": "n8n-nodes-imap-agent.imapTool",
+      "typeVersion": 2,
       "parameters": {
         "account": "imapApi",
         "resource": "email",
@@ -126,8 +126,8 @@
     {
       "id": "a095b8c4-fd94-4781-8ff8-35c2ed2c0f9d",
       "name": "Read Email",
-      "type": "n8n-nodes-imap-ai.imapTool",
-      "typeVersion": 1,
+      "type": "n8n-nodes-imap-agent.imapTool",
+      "typeVersion": 2,
       "parameters": {
         "account": "imapApi",
         "resource": "email",
@@ -150,8 +150,8 @@
     {
       "id": "1feebc88-51b0-4cde-b2af-3949c31f124c",
       "name": "List Attachments",
-      "type": "n8n-nodes-imap-ai.imapTool",
-      "typeVersion": 1,
+      "type": "n8n-nodes-imap-agent.imapTool",
+      "typeVersion": 2,
       "parameters": {
         "account": "imapApi",
         "resource": "download",
@@ -168,8 +168,8 @@
     {
       "id": "0ee0701e-32a3-4206-99bb-59bc6a6a34d1",
       "name": "Move Email",
-      "type": "n8n-nodes-imap-ai.imapTool",
-      "typeVersion": 1,
+      "type": "n8n-nodes-imap-agent.imapTool",
+      "typeVersion": 2,
       "parameters": {
         "account": "imapApi",
         "resource": "email",
@@ -187,8 +187,8 @@
     {
       "id": "dd276f6a-ca37-4157-be9c-2568eb791325",
       "name": "Star Email",
-      "type": "n8n-nodes-imap-ai.imapTool",
-      "typeVersion": 1,
+      "type": "n8n-nodes-imap-agent.imapTool",
+      "typeVersion": 2,
       "parameters": {
         "account": "imapApi",
         "resource": "email",
@@ -206,8 +206,8 @@
     {
       "id": "d2dac9c8-1efb-4afe-89a9-9251bbfb1e47",
       "name": "Move to Trash",
-      "type": "n8n-nodes-imap-ai.imapTool",
-      "typeVersion": 1,
+      "type": "n8n-nodes-imap-agent.imapTool",
+      "typeVersion": 2,
       "parameters": {
         "account": "imapApi",
         "resource": "email",

@@ -110,3 +110,37 @@ it('links failures and successes and reuses a single connection', async () => {
 	expect(mock.instances).toHaveLength(1);
 	expect(mock.instances[0].usable).toBe(false);
 });
+it('preserves the published continue-on-fail context and item link without message contents', async () => {
+	const params = {
+		resource: 'email',
+		operation: 'move',
+		mailbox: 'Sales',
+		uids: '7:9',
+		targetFolder: 'Archive',
+		rawMessage: 'private',
+	};
+	const ctx = {
+		...context(),
+		getNode: () => ({ name: 'Old workflow', parameters: params, typeVersion: 1 }),
+		getInputData: () => [{}],
+		continueOnFail: () => true,
+		getNodeParameter: (name: string, i: number, def: unknown) => {
+			if (name === 'uid') throw new Error('parameter unavailable');
+			return params[name] ?? def;
+		},
+	};
+	const [rows] = await new Imap().execute.call(ctx as any);
+	expect(rows).toEqual([
+		{
+			pairedItem: { item: 0 },
+			json: {
+				error: expect.stringMatching(/read-only/),
+				resource: 'email',
+				operation: 'move',
+				mailbox: 'Sales',
+				uids: '7:9',
+				targetFolder: 'Archive',
+			},
+		},
+	]);
+});

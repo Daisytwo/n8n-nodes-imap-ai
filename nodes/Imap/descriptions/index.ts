@@ -1,4 +1,5 @@
 import type { INodeProperties, INodePropertyOptions } from 'n8n-workflow';
+import { sequenceOps } from '../helpers/uidSequence';
 
 function field(
 	name: string,
@@ -237,9 +238,23 @@ export const properties: INodeProperties[] = [
 	{
 		...num('uid', 'UID', 0),
 		required: true,
-		displayOptions: show(messageResources, uidOps),
+		displayOptions: show(
+			messageResources,
+			uidOps.filter((op) => !sequenceOps.includes(op)),
+		),
 		description: 'Message UID from Search in the selected folder',
 	},
+	{
+		...num('uid', 'UID', 0),
+		required: true,
+		displayOptions: { show: { resource: ['email'], operation: sequenceOps, '@version': [2] } },
+	},
+	field('uids', 'UIDs', {
+		required: true,
+		placeholder: '41,42,50:60',
+		displayOptions: { show: { resource: ['email'], operation: sequenceOps, '@version': [1] } },
+		description: 'One UID, a comma-separated list or an ascending IMAP UID range',
+	}),
 	field('uidValidity', 'Expected UIDVALIDITY', {
 		displayOptions: show(messageResources, uidOps),
 		description: 'Optional folder generation from Search. Reject stale UIDs if it changed.',
@@ -291,11 +306,14 @@ export const properties: INodeProperties[] = [
 		displayOptions: show(['email'], ['get']),
 	},
 	{
-		...collection(
-			'attachmentFilter',
-			'Attachment Filter',
-			searchFields.filter((x) => ['filename', 'mimeType'].includes(x.name)),
-		),
+		...collection('attachmentFilter', 'Attachment Filter', [
+			...searchFields.filter((x) => ['filename', 'mimeType'].includes(x.name)),
+			{
+				...num('maxSizeMB', 'Max Size (MB)', 25, 0),
+				displayOptions: { show: { '@version': [1] } },
+				description: 'Skip larger attachments. Zero disables only this per-file filter.',
+			},
+		]),
 		displayOptions: show(['download'], ['downloadAttachments', 'listAttachments']),
 	},
 	{
@@ -331,3 +349,48 @@ export const properties: INodeProperties[] = [
 		displayOptions: show(['email'], ['saveDraft']),
 	}),
 ];
+
+export function forVersion(version: number, fields: INodeProperties[]): INodeProperties[] {
+	return fields.map((field) => ({
+		...field,
+		displayOptions: { show: { '@version': [version] } },
+	}));
+}
+
+export const triggerV1 = forVersion(1, [
+	field('mailbox', 'Mailbox', { default: 'INBOX', required: true }),
+	field('events', 'Events', {
+		type: 'multiOptions',
+		default: ['newMessage'],
+		options: [
+			{ name: 'Flags Changed', value: 'flagsChanged' },
+			{ name: 'Message Expunged', value: 'expunged' },
+			{ name: 'New Message', value: 'newMessage' },
+		],
+	}),
+	field('mode', 'Mode', {
+		type: 'options',
+		default: 'auto',
+		options: [
+			{ name: 'Auto', value: 'auto' },
+			{ name: 'IDLE', value: 'idle' },
+			{ name: 'Poll', value: 'poll' },
+		],
+	}),
+	num('pollInterval', 'Poll Interval (Seconds)', 60, 5),
+	collection('triggerFilters', 'Filters', [
+		field('from', 'From Contains'),
+		field('subject', 'Subject Contains'),
+		field('to', 'To Contains'),
+	]),
+	collection('fetchOptions', 'Fetch Options', [
+		includeBody,
+		toggle('includeHeaders', 'Include Headers', 'return headers'),
+		toggle('includeAttachments', 'Include Attachments', 'return attachment binaries'),
+		num('maxAttachmentSizeMB', 'Max Attachment Size (MB)', 25, 0),
+	]),
+	{
+		...num('manualSample', 'Manual Trigger Sample Size', 5),
+		typeOptions: { minValue: 1, maxValue: 50 },
+	},
+]);
