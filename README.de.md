@@ -85,7 +85,7 @@ Endgültiges Löschen von Nachrichten erfordert UIDPLUS. Beim Verschieben ohne M
 
 **Trigger der Node-Version 1** · Überschreitet eine Nachricht beim Laden von Text, Kopfzeilen oder Anhängen das Größenlimit, gibt der Trigger die Metadaten mit `contentSkipped: true`, `skipReason: "sizeLimitExceeded"` und `maxBytes` aus. Prüfe `{{ $json.contentSkipped === true }}` in einer IF-Node vor der Inhaltsverarbeitung. Der Trigger verarbeitet die nächste Nachricht weiter. Bei Verbindungsfehlern versucht er es erneut.
 
-**Kalendereinladungen** · Die Node liest den im MIME-Teil angegebenen Zeichensatz und verwendet ohne Angabe UTF-8. Bei unbekannter oder ungültiger Kodierung stoppt das Einlesen dieser Einladung. Mit **Extract ICS** erhältst du die unveränderten Dateidaten.
+**Kalendereinladungen** · Die Node liest den im MIME-Teil angegebenen Zeichensatz und verwendet ohne Angabe UTF-8, auch wenn der Server dafür US-ASCII meldet. Bei unbekannter oder ungültiger Kodierung stoppt das Einlesen dieser Einladung. Mit **Extract ICS** erhältst du die unveränderten Dateidaten.
 
 Der [IMAP AI Trigger](docs/trigger.png) unterstützt neue E-Mails, neue ungelesene E-Mails, neue Anhänge, entfernte Nachrichten, geänderte Markierungen und allgemeine Ordneränderungen. Je überwachtem Ordner entsteht eine Verbindung. IDLE wird durch regelmäßige Prüfungen ergänzt. Alternativ kannst du reines Polling wählen. Verbindungsabbrüche führen zu erneuten Verbindungsversuchen mit wachsendem Abstand.
 

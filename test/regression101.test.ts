@@ -90,6 +90,21 @@ it('keeps downloaded ICS bytes original and defaults to UTF-8 for parsing', asyn
 		(await invitation('meetingDetails', undefined, Buffer.from(source)))[0].json.location,
 	).toBe('Köln');
 });
+// Dovecot reports charset=us-ascii for a text part that declares none.
+it.each(['us-ascii', 'US-ASCII', 'ascii'])(
+	'reads UTF-8 calendar text reported as %s',
+	async (charset) => {
+		for (const op of ['meetingDetails', 'prepareSync', 'extractInvitation']) {
+			const [row] = await invitation(op, charset, Buffer.from(source));
+			expect(row.json.summary).toBe('Prüfung Straße');
+			expect(row.json.invitationIcs ?? row.json.ics ?? row.json.location).toContain('Köln');
+		}
+	},
+);
+it('still reads single-byte calendar text reported as us-ascii', async () => {
+	const [row] = await invitation('meetingDetails', 'us-ascii');
+	expect(row.json.summary).toBe('Prüfung Straße');
+});
 it('never silently syncs unreadable calendar text', async () => {
 	await expect(invitation('prepareSync', 'utf-8')).rejects.toThrow(/charset/i);
 	await expect(invitation('prepareSync', 'unsupported-label')).rejects.toThrow(/charset/i);

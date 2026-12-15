@@ -95,7 +95,7 @@ The node checks UID existence before writes and reads back flags after changes. 
 
 **Node version 1 triggers** · When fetching bodies, headers or attachments exceeds the message limit, the trigger emits metadata with `contentSkipped: true`, `skipReason: "sizeLimitExceeded"` and `maxBytes`. Check `{{ $json.contentSkipped === true }}` in an IF node before processing content. Later messages continue normally. Connection failures still trigger a retry.
 
-**Calendar invitations** · Parsing uses the MIME part's declared charset and defaults to UTF-8. Unsupported or invalid encodings stop parsing that invitation. **Extract ICS** preserves the original bytes.
+**Calendar invitations** · Parsing uses the MIME part's declared charset and defaults to UTF-8, also when the server reports US-ASCII for a part that declares none. Unsupported or invalid encodings stop parsing that invitation. **Extract ICS** preserves the original bytes.
 
 [IMAP AI Trigger](docs/trigger.png) watches one or more exact folder paths, with a connection per folder. Choose **New Email**, **New Unread Email**, **New Attachment**, **Email Deleted**, **Flags Changed** or **Mailbox Changed**. Outputs contain a UID and folder identity. Use Get or Download for payloads.
 
