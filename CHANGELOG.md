@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Read calendar text reported as US-ASCII as UTF-8 and fall back to the labelled encoding only if it is not valid UTF-8. Dovecot reports US-ASCII for invitations that declare no charset, so 1.0.1 garbled their umlauts without an error.
+
 ## 1.0.1 — 2026-12-15
 
 - Version 1 triggers emit metadata and a size warning for oversized messages and continue with subsequent arrivals. Network failures remain retryable.

@@ -6,6 +6,16 @@ import { parts, Budget } from '../../helpers/parts';
 import { integer, jsonSafe } from '../../helpers/policy';
 
 function calendarText(bytes: Buffer, charset = 'utf-8') {
+	// Servers such as Dovecot report us-ascii for a text part that declares no
+	// charset, while calendar text defaults to UTF-8. TextDecoder would read that
+	// label as windows-1252 and garble umlauts without an error, so try UTF-8 first.
+	if (/^\s*(?:us-)?ascii\s*$/i.test(charset)) {
+		try {
+			return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+		} catch {
+			// Not UTF-8. Decode it as labelled below.
+		}
+	}
 	try {
 		return new TextDecoder(charset.trim() || 'utf-8', { fatal: true }).decode(bytes);
 	} catch {
