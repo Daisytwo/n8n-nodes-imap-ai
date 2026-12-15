@@ -1,6 +1,8 @@
 import type { ImapFlow } from 'imapflow';
 import type { IExecuteFunctions, INodeExecutionData, IBinaryKeyData } from 'n8n-workflow';
 import { parts, matching, Budget } from '../../helpers/parts';
+import { buffer } from 'node:stream/consumers';
+import { parseRawEmail, type AttachmentFilter } from '../../helpers/parser';
 import { jsonSafe } from '../../helpers/policy';
 
 export async function download(
@@ -37,10 +39,26 @@ export async function download(
 		);
 		return { json: jsonSafe({ ...base, filename, size: message.size }), binary: { data } };
 	}
-	const filter = ctx.getNodeParameter('attachmentFilter', index, {}) as {
-		filename?: string;
-		mimeType?: string;
-	};
+	const filter = ctx.getNodeParameter('attachmentFilter', index, {}) as AttachmentFilter;
+	if (ctx.getNode().typeVersion === 1 && op === 'downloadAttachments') {
+		// 0.4.0 reports decoded file sizes and filters by those sizes, not by transfer size.
+		if ((message.size ?? 0) > budget.remaining) throw new Error('EML exceeds download size limit');
+		const raw = await buffer(await budget.stream(client, uid));
+		const { json, binary } = await parseRawEmail(ctx, raw, uid, {
+			includeAttachments: true,
+			attachmentFilter: filter,
+		});
+		return {
+			json: jsonSafe({
+				...base,
+				from: json.from,
+				subject: json.subject,
+				attachments: json.attachments,
+				attachmentCount: json.attachments?.length ?? 0,
+			}),
+			...(binary ? { binary } : {}),
+		};
+	}
 	const attachments = matching(parts(message.bodyStructure), filter);
 	const binary: IBinaryKeyData = {};
 	const metadata = [];

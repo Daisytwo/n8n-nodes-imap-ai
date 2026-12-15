@@ -15,8 +15,8 @@
     {
       "id": "dfa71b07-55a6-4f57-ab4b-9f6e3dd3471f",
       "name": "Find invoices",
-      "type": "n8n-nodes-imap-ai.imap",
-      "typeVersion": 1,
+      "type": "n8n-nodes-imap-agent.imap",
+      "typeVersion": 2,
       "parameters": {
         "account": "imapApi",
         "resource": "email",
@@ -41,8 +41,8 @@
     {
       "id": "a7c31933-6b2f-4c51-b44d-279a44f84186",
       "name": "Read preview",
-      "type": "n8n-nodes-imap-ai.imap",
-      "typeVersion": 1,
+      "type": "n8n-nodes-imap-agent.imap",
+      "typeVersion": 2,
       "parameters": {
         "resource": "email",
         "operation": "get",

@@ -1,5 +1,5 @@
 {
-	"node": "n8n-nodes-imap-ai.imap",
+	"node": "n8n-nodes-imap-agent.imap",
 	"nodeVersion": "1.0",
 	"codexVersion": "1.0",
 	"categories": ["Communication", "Development", "Productivity"],

@@ -1,10 +1,10 @@
-# n8n-nodes-imap-ai
+# n8n-nodes-imap-agent
 
 [Deutsch](README.de.md) · [Examples](examples) · [Changelog](CHANGELOG.md)
 
 Search a mailbox, pass selected attachments to another node, or let an AI assistant read a short message preview. This self-hosted n8n package contains **IMAP (AI)** with 35 operations and **IMAP AI Trigger** with six event types.
 
-**Installation source.** Use the TGZ from [this repository’s build](https://github.com/Daisytwo/n8n-nodes-imap-ai/actions/workflows/ci.yml) or build it locally. The package currently available under the same name on the public npm registry belongs to a different project. Use a separate test instance if it is already installed.
+**Installation.** The npm package is [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent). Enter that name under **Settings → Community Nodes** for the published version. The GitHub repository is called `n8n-nodes-imap-ai`. For the **1.0.0-rc.1** features and examples on this branch, install the TGZ from the [GitHub build](https://github.com/Daisytwo/n8n-nodes-imap-ai/actions/workflows/ci.yml) in a test instance or build it locally.
 
 ## Start with a read-only workflow
 
@@ -16,7 +16,16 @@ Search a mailbox, pass selected attachments to another node, or let an AI assist
 
 ![Search for a PDF in n8n using a local GreenMail fixture](docs/search.png)
 
-## Upgrading from 0.1.0
+## Upgrading from npm 0.4.0
+
+Back up workflows and credentials, then test the upgrade in a separate instance. Workflows using `n8n-nodes-imap-agent.imap`, `.imapTool` and `.imapTrigger` keep their type IDs, node version 1 and `imapApi` credentials. New nodes and all four examples use node version 2. Package versions and node versions are independent.
+
+- Version 1 keeps the `uids` field for move, copy, delete and flag operations. Lists and ascending ranges such as `1,3:5` and `10:*` resolve to existing messages before the write. The credential limit applies. Results retain `uids` as a string and `requestedCount` as a number or `null` for wildcards.
+- Version 1 triggers retain the folder, event selection, filters, manual sample and download options. The saved `lastUidNext` resumes processing when UIDVALIDITY matches. Check the original folder and account before activation. Flag and removal events now describe observed changes by UID and may lack transient server fields such as `seq`.
+- Version 1 attachment downloads filter by decoded size and parse the message within the credential budget. Version 2 streams selected parts. Test large files before upgrading.
+- If you tested a previous GitHub build under the repository name, reimport these examples or recreate those nodes as version 2. Check credentials and expressions before enabling the workflow.
+
+### Permissions and behavior
 
 - **Review existing credentials before turning workflows back on.** Missing permissions default to Read Only. Select Assistant or Full Access explicitly for writes.
 - **Delete Permanently** keeps the old `delete` operation identifier and requires explicit confirmation. For ordinary cleanup choose **Move to Trash**. Never configure a model to grant its own approval.
@@ -102,7 +111,7 @@ The example workflows are inactive. Document upload is also disabled. The red cr
 
 ## Calendar approval workflow
 
-Install both **IMAP AI 1.0.0-rc.1** and [CalDAV Pro **4.1.0-rc.2**](https://github.com/Daisytwo/n8n-nodes-caldav-pro) from the respective GitHub Actions package artifacts in one test instance. Extract the ZIPs, install the two tarballs under the n8n user folder's `nodes` directory and restart n8n.
+Install the **n8n-nodes-imap-agent 1.0.0-rc.1** build and [CalDAV Pro **4.1.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.1.0) in the same test instance. Extract the IMAP build ZIP and install its TGZ alongside `n8n-nodes-caldav-pro@4.1.0` under the n8n user folder's `nodes` directory. Restart n8n.
 
 1. Import [calendar.json](examples/calendar.json). Choose read-only IMAP credentials on the trigger and calendar reader. Use a test folder and a message arriving after activation.
 2. Select the same writable target calendar and credentials on both CalDAV nodes. CalDAV Pro 4.1.0-rc.1 lacks the review operations. Enable **Dry Run** on **Apply Approved Change** to rehearse with no writes, then disable it when ready. Set the workflow time zone for all-day and floating dates.
@@ -132,8 +141,8 @@ Install the resulting tarball into the `nodes` directory in a disposable self-ho
 
 For an isolated IMAPS test, use Java 21 and download [GreenMail standalone 2.1.3](https://repo.maven.apache.org/maven2/com/icegreen/greenmail-standalone/2.1.3/greenmail-standalone-2.1.3.jar) as `greenmail.jar` in this directory. Run `npm run test:imap` after build. The script checks the jar checksum, starts a loopback test server on ports 3993 and 8080 and stops it on exit. Use free ports and disposable fixtures.
 
-For the local cross-node test, build CalDAV Pro 4.1.0-rc.2 in a separate directory, install `Radicale==3.9.3` in an active Python environment and run `CALDAV_DIR=/path/to/caldav TEST_CALDAV=1 npm run test:imap`. It starts a disposable loopback calendar server.
+For the local cross-node test, build CalDAV Pro 4.1.0 in a separate directory, install `Radicale==3.9.3` in an active Python environment and run `CALDAV_DIR=/path/to/caldav TEST_CALDAV=1 npm run test:imap`. It starts a disposable loopback calendar server.
 
-For release automation, set up npm trusted publishing for `Daisytwo/n8n-nodes-imap-ai` with the workflow `publish.yml`. A published GitHub Release tagged `v<package version>` runs verification before publishing with provenance. A normal push or pull request does not publish.
+For release automation, configure trusted publishing in the npm package `n8n-nodes-imap-agent` for the GitHub repository `Daisytwo/n8n-nodes-imap-ai` with the workflow `publish.yml`. A published GitHub Release tagged `v<package version>` runs verification before publishing with provenance. Prereleases use the npm tag `next`. A normal push or pull request does not publish.
 
 MIT · [License](LICENSE)

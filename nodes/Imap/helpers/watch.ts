@@ -8,7 +8,13 @@ export interface Cursor {
 	last: number;
 	flags?: Record<string, string[]>;
 }
-export async function scan(client: ImapFlow, path: string, event: string, prior?: Cursor) {
+export async function scan(
+	client: ImapFlow,
+	path: string,
+	event: string,
+	prior?: Cursor,
+	detailed = false,
+) {
 	if (!client.mailbox) throw new Error('Mailbox closed');
 	const validity = String(client.mailbox.uidValidity);
 	const old = prior?.validity === validity ? prior : undefined;
@@ -35,6 +41,8 @@ export async function scan(client: ImapFlow, path: string, event: string, prior?
 				flags: true,
 				envelope: !changes || event === 'changed',
 				bodyStructure: event === 'attachment',
+				size: detailed,
+				internalDate: detailed,
 			},
 			{ uid: true },
 		)) {
@@ -56,6 +64,15 @@ export async function scan(client: ImapFlow, path: string, event: string, prior?
 						subject: m.envelope?.subject,
 						from: m.envelope?.from,
 						messageId: m.envelope?.messageId,
+						...(detailed
+							? {
+									to: m.envelope?.to,
+									cc: m.envelope?.cc,
+									date: m.envelope?.date,
+									size: m.size,
+									internalDate: m.internalDate,
+								}
+							: {}),
 						attachments: event === 'attachment' ? attachments : undefined,
 					}),
 				);

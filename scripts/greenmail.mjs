@@ -48,10 +48,11 @@ const common = {
 	},
 	logger: console,
 };
-async function run(operation, params = {}, resource = 'email') {
+async function run(operation, params = {}, resource = 'email', typeVersion = 2) {
 	const rows = [params].flat().map((x) => ({ resource, operation, mailbox: 'INBOX', ...x }));
 	const [items] = await node.execute.call({
 		...common,
+		getNode: () => ({ ...common.getNode(), typeVersion }),
 		getInputData: () => rows,
 		getNodeParameter: (name, i, d) => rows[i][name] ?? d,
 		continueOnFail: () => false,
@@ -192,6 +193,56 @@ try {
 		/BEGIN:VEVENT/,
 	);
 	assert.equal((await run('getThread', { uid: second })).length, 2);
+	const legacyFile = await one(
+		'downloadAttachments',
+		{ uid: first, attachmentFilter: { mimeType: 'APPLICATION/*', maxSizeMB: 1 } },
+		'download',
+		1,
+	);
+	assert.equal(legacyFile.binary.attachment_0.data.toString(), '%PDF-');
+	assert.equal(legacyFile.json.attachments[0].size, 5);
+	const sequence = first + ':' + second;
+	const mark = await one('markRead', { uids: sequence }, 'email', 1);
+	assert.equal(mark.json.uids, sequence);
+	assert.equal(mark.json.requestedCount, 2);
+	assert.equal(mark.json.added, true);
+	assert.deepEqual(Object.keys(mark.json.flagsByUid), [String(first), String(second)]);
+	const oldState = { uidValidity: Number(res[0].json.uidValidity), lastUidNext: first };
+	const oldItems = [];
+	const legacy = (mode) =>
+		new ImapTrigger().trigger.call({
+			...common,
+			getNode: () => ({ ...common.getNode(), typeVersion: 1 }),
+			getMode: () => mode,
+			getWorkflowStaticData: () => oldState,
+			getNodeParameter: (k, d) =>
+				({
+					mailbox: 'INBOX',
+					events: ['newMessage', 'flagsChanged'],
+					mode: 'auto',
+					triggerFilters: { subject: 'FIRST', to: 'demo' },
+					fetchOptions: { includeAttachments: true, includeHeaders: true, includeBody: true },
+				})[k] ?? d,
+			emit: ([rows]) => oldItems.push(...rows),
+		});
+	const sample = await legacy('manual');
+	await sample.manualTriggerFunction();
+	assert.equal(oldItems.length, 1);
+	assert.equal(oldItems.pop().json.uid, first);
+	assert.equal(oldState.lastUidNext, first);
+	trigger = await legacy('trigger');
+	assert.equal(oldItems.length, 1);
+	const message = oldItems.pop();
+	assert.equal(message.json.event, 'newMessage');
+	assert.equal(message.json.uid, first);
+	assert.equal(message.json.headers['x-test'], 'foo');
+	assert.equal(message.binary.attachment_0.data.toString(), '%PDF-');
+	await trigger.closeFunction();
+	trigger = await legacy('trigger');
+	assert.equal(oldItems.length, 0);
+	await trigger.closeFunction();
+	trigger = undefined;
+	console.log('0.4.0 trigger resume, filters, attachments and UID range passed');
 	await run('bulkMarkRead', { uids: [first, second].join(',') });
 	await run('markUnread', { uid: first });
 	await run('flag', { uid: first, flag: '\\Flagged' });

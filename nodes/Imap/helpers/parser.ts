@@ -1,5 +1,10 @@
 import { simpleParser, type ParsedMail, type Attachment as MailAttachment } from 'mailparser';
-import type { IBinaryData, IBinaryKeyData, IExecuteFunctions } from 'n8n-workflow';
+import type {
+	IBinaryData,
+	IBinaryKeyData,
+	IExecuteFunctions,
+	ITriggerFunctions,
+} from 'n8n-workflow';
 
 /**
  * Ergebnis-Shape einer geparsten Email — optimiert darauf, dass ein
@@ -43,6 +48,7 @@ function flattenAddresses(
 		for (const a of obj.value) {
 			if (a.address) {
 				out.push({ address: a.address, name: a.name || undefined });
+				if (out.length === 1000) return out;
 			}
 		}
 	}
@@ -50,15 +56,18 @@ function flattenAddresses(
 }
 
 /**
- * Filter-Kriterien für Attachments. Name kann Substring oder RegEx sein.
+ * Filter für Dateiname, MIME-Typ und dekodierte Dateigröße.
  */
 export interface AttachmentFilter {
+	maxSizeMB?: number;
 	filename?: string; // Substring match, case-insensitive
 	mimeType?: string; // z. B. "application/pdf" oder "image/*"
 }
 
 function matchesMime(actual: string, pattern: string): boolean {
-	if (!pattern) return true;
+	pattern = pattern.trim().toLowerCase();
+	actual = actual.toLowerCase();
+	if (!pattern || pattern === '*' || pattern === '*/*') return true;
 	if (pattern === actual) return true;
 	if (pattern.endsWith('/*')) {
 		const prefix = pattern.slice(0, -1);
@@ -69,6 +78,7 @@ function matchesMime(actual: string, pattern: string): boolean {
 
 function matchesAttachment(a: MailAttachment, f?: AttachmentFilter): boolean {
 	if (!f) return true;
+	if (f.maxSizeMB && a.size > f.maxSizeMB * 1024 * 1024) return false;
 	if (f.filename) {
 		const name = a.filename || '';
 		if (!name.toLowerCase().includes(f.filename.toLowerCase())) return false;
@@ -84,7 +94,7 @@ function matchesAttachment(a: MailAttachment, f?: AttachmentFilter): boolean {
  * optional die Attachments in n8n-Binary-Data.
  */
 export async function parseRawEmail(
-	context: IExecuteFunctions,
+	context: IExecuteFunctions | ITriggerFunctions,
 	raw: Buffer,
 	uid: number,
 	options: {

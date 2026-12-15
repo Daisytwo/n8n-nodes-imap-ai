@@ -2,6 +2,7 @@ import type { ImapFlow } from 'imapflow';
 import type { IExecuteFunctions } from 'n8n-workflow';
 import MailComposer from 'nodemailer/lib/mail-composer';
 import { checkFolder, integer, jsonSafe, select, uids, type Policy } from '../../helpers/policy';
+import { resolveSequence, sequenceOps } from '../../helpers/uidSequence';
 
 const byUid = { uid: true };
 export async function setFlags(client: ImapFlow, list: number[], flag: string, add: boolean) {
@@ -74,16 +75,25 @@ export async function write(
 		return jsonSafe({ appended: true, mailbox: dest, draft, result, uid: result.uid });
 	}
 	await select(client, mailbox, param('uidValidity'));
-	const list = op.startsWith('bulk')
-		? uids(param('uids'), p.maxResults)
-		: [integer(param('uid'), 'UID')];
-	const identity = { mailbox, uid: list.length === 1 ? list[0] : undefined, uids: list };
+	const legacy =
+		ctx.getNode?.().typeVersion === 1 && sequenceOps.includes(op)
+			? await resolveSequence(client, param('uids'), p.maxResults)
+			: undefined;
+	const list =
+		legacy?.list ??
+		(op.startsWith('bulk') ? uids(param('uids'), p.maxResults) : [integer(param('uid'), 'UID')]);
+	const identity = {
+		mailbox,
+		uid: list.length === 1 ? list[0] : undefined,
+		uids: legacy?.sequence ?? list,
+		requestedCount: legacy?.requestedCount,
+	};
 	const exists = await existing(client, list);
 	if (list.some((x) => !exists.has(x)))
 		throw new Error('One or more UIDs do not exist. Search again.');
 	if (op === 'delete') {
 		await remove(client, list);
-		return jsonSafe({ ...identity, deleted: true, status: 'removedFromMailbox' });
+		return jsonSafe({ ...identity, deleted: true, expunged: true, status: 'removedFromMailbox' });
 	}
 	if (['flag', 'unflag', 'markRead', 'markUnread', 'bulkMarkRead'].includes(op)) {
 		const flag = op === 'flag' || op === 'unflag' ? param('flag') : '\\Seen';

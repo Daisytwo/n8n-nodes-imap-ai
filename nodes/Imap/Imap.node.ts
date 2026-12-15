@@ -67,13 +67,34 @@ export async function route(
 		return calendar(ctx, client, mailbox, uid, op, i, budget, p.maxResults);
 	throw new NodeOperationError(ctx.getNode(), 'Unsupported resource');
 }
+function errorItem(ctx: IExecuteFunctions, index: number, error: Error): INodeExecutionData {
+	const details: INodeExecutionData['json'] = { error: error.message };
+	if (ctx.getNode().typeVersion === 1) {
+		// 0.4.0 workflows may route errors by operation or message identity.
+		for (const name of ['resource', 'operation', 'mailbox', 'uids', 'uid', 'targetFolder']) {
+			try {
+				const value = ctx.getNodeParameter(name, index, '');
+				if (
+					value &&
+					(typeof value === 'string' || typeof value === 'number' || Array.isArray(value))
+				)
+					details[name] = value;
+			} catch {
+				// An unresolved expression must not mask the original failure.
+			}
+		}
+	}
+	return { json: details, pairedItem: { item: index } };
+}
+
 export class Imap implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'IMAP (AI)',
 		name: 'imap',
 		icon: 'file:imap.svg',
 		group: ['transform'],
-		version: 1,
+		version: [1, 2],
+		defaultVersion: 2,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
 		description: 'Search and manage messages, files and calendar invitations via IMAP',
 		defaults: { name: 'IMAP (AI)' },
@@ -97,7 +118,7 @@ export class Imap implements INodeType {
 				} catch (err) {
 					if (!this.continueOnFail())
 						throw new NodeOperationError(this.getNode(), err as Error, { itemIndex: i });
-					out.push({ json: { error: (err as Error).message }, pairedItem: { item: i } });
+					out.push(errorItem(this, i, err as Error));
 					if (session && !session.client.usable) {
 						await safeLogout(session.client);
 						session = undefined;
