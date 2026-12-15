@@ -35,12 +35,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Check out the tested CalDAV Pro 4.1.0 source
+      - name: Check out the tested CalDAV Pro 4.2.0 source
         if: matrix.node == 24
         uses: actions/checkout@v6
         with:
           repository: Daisytwo/n8n-nodes-caldav-pro
-          ref: 659a9dc2b2c41c40f313bfc9c66035f6f52e41c7
+          ref: 9dab04cb1449b5d742278ad0dcb372dcb0cb39f1
           path: .fixtures/caldav
           persist-credentials: false
       - name: Build CalDAV Pro and install the local test server

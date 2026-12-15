@@ -105,9 +105,9 @@ Alle Vorlagen sind inaktiv. Der Dokumentenupload ist zusätzlich deaktiviert. Ro
 
 ## Kalenderfreigabe einrichten
 
-Die [Vorlage](examples/calendar.json) verbindet **n8n-nodes-imap-agent 1.0.1** mit [CalDAV Pro **4.1.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.1.0). Die Vorlage enthält keine Zugangsdaten.
+Die [Vorlage](examples/calendar.json) verbindet **n8n-nodes-imap-agent 1.0.1** mit [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0). Die Vorlage enthält keine Zugangsdaten.
 
-1. Installiere `n8n-nodes-imap-agent@1.0.1` und `n8n-nodes-caldav-pro@4.1.0` in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
+1. Installiere `n8n-nodes-imap-agent@1.0.1` und `n8n-nodes-caldav-pro@4.2.0` in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
 2. Importiere die Vorlage und wähle für den Trigger und **Prepare Calendar Sync** ein IMAP-Konto mit Leserechten. Beginne mit einem Testordner. Der Trigger beachtet nur Nachrichten, die nach der Aktivierung eintreffen.
 3. Verwende in **Preview Invitation** und **Apply Approved Change** dieselben CalDAV-Zugangsdaten und denselben beschreibbaren Zielkalender. Kontrolliere die Zeitzone des Workflows. Für einen Test ohne Schreibzugriff aktiviere **Dry Run** in **Apply Approved Change** und deaktiviere die Option erst nach der Prüfung.
 4. Hinterlege in **Request Approval** deine SMTP-Zugangsdaten und ersetze beide Adressen mit der Endung `.invalid` durch feste eigene Adressen. Nur die vorgesehene Person sollte das Freigabepostfach lesen. Für die Antwort muss sie die n8n-Webhook-Adresse erreichen können.
@@ -138,7 +138,7 @@ npm pack
 
 Installiere das erzeugte npm-Archiv im `nodes`-Verzeichnis einer n8n-Testinstanz und starte sie neu. Für den IMAPS-Test benötigst du Java 21 und [GreenMail 2.1.3](https://repo.maven.apache.org/maven2/com/icegreen/greenmail-standalone/2.1.3/greenmail-standalone-2.1.3.jar) als `greenmail.jar`. Starte nach dem Build `npm run test:imap`. Das Skript prüft die Datei und startet einen temporären lokalen Server auf den Ports 3993 und 8080.
 
-Für den gemeinsamen Test erstelle den Build von CalDAV Pro 4.1.0 in einem zweiten Verzeichnis, installiere `Radicale==3.9.3` in einer aktiven Python-Umgebung und starte `CALDAV_DIR=/pfad/zu/caldav TEST_CALDAV=1 npm run test:imap`. Die Tests erstellen einen lokalen Testkalender.
+Für den gemeinsamen Test erstelle den Build von CalDAV Pro 4.2.0 in einem zweiten Verzeichnis, installiere `Radicale==3.9.3` in einer aktiven Python-Umgebung und starte `CALDAV_DIR=/pfad/zu/caldav TEST_CALDAV=1 npm run test:imap`. Die Tests erstellen einen lokalen Testkalender.
 
 Mit `npm run test:coverage` prüfst du die Mindestabdeckung von 90 % der Quellcodezeilen. Richte in npm Trusted Publishing für `Daisytwo/n8n-nodes-imap-ai` und `publish.yml` ein. Für stabile Releases aktualisiere die Paketversion und verwende beim Merge in `main` genau den Commit-Titel `Release n8n-nodes-imap-agent <Version> [publish npm]`. Nach erfolgreichen Tests erstellt der Workflow Tag und GitHub-Release und veröffentlicht das getestete Paket mit Herkunftsnachweis unter `latest`. Alternativ startet ein veröffentlichtes GitHub-Release mit passendem Tag `v<Version>` den Workflow. Vorabversionen erhalten `next`.
 
