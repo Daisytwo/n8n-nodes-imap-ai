@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0-rc.1 — Unreleased
+## 1.0.0 — 2026-12-15
 
 - Restore the published npm name `n8n-nodes-imap-agent` across metadata, workflow examples and release checks. Keep the GitHub repository name.
 - Preserve node version 1 for 0.4.0 workflows, including UID sequences, trigger filters and progress, attachment size filters and manual samples. New nodes use version 2.

@@ -4,7 +4,7 @@
 
 Search a mailbox, pass selected attachments to another node, or let an AI assistant read a short message preview. This self-hosted n8n package contains **IMAP (AI)** with 35 operations and **IMAP AI Trigger** with six event types.
 
-**Installation.** The npm package is [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent). Enter that name under **Settings → Community Nodes** for the published version. The GitHub repository is called `n8n-nodes-imap-ai`. For the **1.0.0-rc.1** features and examples on this branch, install the TGZ from the [GitHub build](https://github.com/Daisytwo/n8n-nodes-imap-ai/actions/workflows/ci.yml) in a test instance or build it locally.
+**Installation** · For version **1.0.0**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
 
 ## Start with a read-only workflow
 
@@ -111,10 +111,10 @@ The example workflows are inactive. Document upload is also disabled. The red cr
 
 ## Calendar approval workflow
 
-Install the **n8n-nodes-imap-agent 1.0.0-rc.1** build and [CalDAV Pro **4.1.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.1.0) in the same test instance. Extract the IMAP build ZIP and install its TGZ alongside `n8n-nodes-caldav-pro@4.1.0` under the n8n user folder's `nodes` directory. Restart n8n.
+Install `n8n-nodes-imap-agent@1.0.0` and [CalDAV Pro **4.1.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.1.0) in the same self-hosted n8n test instance and restart n8n.
 
 1. Import [calendar.json](examples/calendar.json). Choose read-only IMAP credentials on the trigger and calendar reader. Use a test folder and a message arriving after activation.
-2. Select the same writable target calendar and credentials on both CalDAV nodes. CalDAV Pro 4.1.0-rc.1 lacks the review operations. Enable **Dry Run** on **Apply Approved Change** to rehearse with no writes, then disable it when ready. Set the workflow time zone for all-day and floating dates.
+2. Select the same writable target calendar and credentials on both CalDAV nodes. Enable **Dry Run** on **Apply Approved Change** to rehearse with no writes, then disable it when ready. Set the workflow time zone for all-day and floating dates.
 3. Configure SMTP on **Request Approval**. Replace both `.invalid` addresses with fixed addresses you control. The reviewer must be able to reach the n8n webhook. Keep the approval mailbox private.
 4. Start with a declined test invitation. Try approval next. Each invitation has a 24-hour review period. The template permits an approved cancellation to delete a managed copy, including a whole series. Turn off **Allow Delete** or **Entire Series** to narrow that scope.
 
