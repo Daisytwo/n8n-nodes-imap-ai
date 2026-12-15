@@ -4,7 +4,7 @@ on:
     types: [published]
   push:
     branches: [main]
-    paths: [package.json]
+    paths: [package.json, .github/workflows/publish.yml]
 permissions:
   contents: read
 concurrency:
@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Validate release intent and package identity
         id: version
         env:
@@ -56,7 +57,12 @@ jobs:
             fi
             gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --generate-notes
           fi
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          target=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          if [[ "$target" != "$GITHUB_SHA" ]]; then
+            # A release retry may repair this workflow only. Never move a published tag.
+            git merge-base --is-ancestor "$target" "$GITHUB_SHA"
+            git diff --exit-code "$target" "$GITHUB_SHA" -- . ':(exclude).github/workflows/publish.yml'
+          fi
           test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false
 
   publish:
@@ -82,7 +88,7 @@ jobs:
           VERSION: ${{ needs.release.outputs.version }}
           PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
-          archive="release/n8n-nodes-imap-agent-$VERSION.tgz"
+          archive="./release/n8n-nodes-imap-agent-$VERSION.tgz"
           test "$(tar -xOf "$archive" package/package.json | jq -r '.name + "@" + .version')" = "n8n-nodes-imap-agent@$VERSION"
           tag=latest
           if [[ "$VERSION" == *-* || "$PRERELEASE" == "true" ]]; then tag=next; fi
