@@ -64,6 +64,30 @@ export function config(data: Data, type: string): ImapFlowOptions {
 		maxIdleTime: 180000,
 	};
 }
+class ConnectionFailure extends Error {}
+// Only return controlled messages. Server responses may include account information.
+export function failureReason(error: unknown): string {
+	if (error instanceof ConnectionFailure) return error.message;
+	const e = error as
+		| { code?: string; authenticationFailed?: boolean; cause?: { code?: string } }
+		| undefined;
+	const code = String(e?.code || e?.cause?.code || '');
+	if (e?.authenticationFailed || code === 'AUTHENTICATIONFAILED')
+		return 'IMAP authentication failed. Check the user and password or reconnect OAuth2.';
+	if (['ENOTFOUND', 'EAI_AGAIN', 'ENODATA'].includes(code))
+		return 'IMAP DNS lookup failed. Check the host name.';
+	if (code === 'ECONNREFUSED') return 'IMAP connection refused. Check the host and port.';
+	if (['ETIMEDOUT', 'ETIMEOUT', 'CONNECT_TIMEOUT', 'GREETING_TIMEOUT'].includes(code))
+		return 'IMAP connection timed out. Check reachability and timeout settings.';
+	if (['ECONNRESET', 'EPIPE', 'NoConnection'].includes(code))
+		return 'IMAP connection was interrupted.';
+	if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/.test(code))
+		return 'IMAP TLS certificate validation failed. Check the server name and certificate chain.';
+	if (/TLS|SSL|EPROTO/i.test(code))
+		return 'IMAP TLS negotiation failed. Check the port and TLS mode.';
+	return 'IMAP request failed. Check the server and account settings.';
+}
+
 async function connect(options: ImapFlowOptions) {
 	const client = new ImapFlow(options);
 	client.on('error', () => client.close());
@@ -86,12 +110,21 @@ export async function open(context: Context, idle = false) {
 		client = await connect(opts);
 	} catch (err) {
 		if (type === types[0] || !err.authenticationFailed)
-			throw new Error('IMAP connection failed. Check host, TLS and credentials.');
-		const oauthTokenData = await context.helpers.refreshOAuth2Token.call(context, type);
-		client = await connect({
-			...config({ ...data, oauthTokenData }, type),
-			disableAutoIdle: !idle,
-		});
+			throw new ConnectionFailure(failureReason(err));
+		let oauthTokenData;
+		try {
+			oauthTokenData = await context.helpers.refreshOAuth2Token.call(context, type);
+		} catch {
+			throw new ConnectionFailure('IMAP OAuth2 refresh failed. Reconnect the account.');
+		}
+		try {
+			client = await connect({
+				...config({ ...data, oauthTokenData }, type),
+				disableAutoIdle: !idle,
+			});
+		} catch (retry) {
+			throw new ConnectionFailure(failureReason(retry));
+		}
 	}
 	return { client, permissions };
 }
@@ -108,11 +141,8 @@ export const testImap: ICredentialTestFunction = async function (credential) {
 		const client = await connect(config(credential.data || {}, credential.type || types[0]));
 		await safeLogout(client);
 		return { status: 'OK', message: 'Connected to IMAP' };
-	} catch {
-		return {
-			status: 'Error',
-			message: 'Could not connect. Check host, TLS and credentials or reconnect OAuth2.',
-		};
+	} catch (error) {
+		return { status: 'Error', message: failureReason(error) };
 	}
 };
 export async function folders(this: ILoadOptionsFunctions) {

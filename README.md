@@ -4,7 +4,7 @@
 
 Search a mailbox, pass selected attachments to another node, or let an AI assistant read a short message preview. This self-hosted n8n package contains **IMAP (AI)** with 35 operations and **IMAP AI Trigger** with six event types.
 
-**Installation** · For version **1.0.0**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
+**Installation** · For version **1.0.1**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
 
 ## Start with a read-only workflow
 
@@ -93,6 +93,10 @@ The node checks UID existence before writes and reads back flags after changes. 
 
 ## Trigger
 
+**Node version 1 triggers** · When fetching bodies, headers or attachments exceeds the message limit, the trigger emits metadata with `contentSkipped: true`, `skipReason: "sizeLimitExceeded"` and `maxBytes`. Check `{{ $json.contentSkipped === true }}` in an IF node before processing content. Later messages continue normally. Connection failures still trigger a retry.
+
+**Calendar invitations** · Parsing uses the MIME part's declared charset and defaults to UTF-8. Unsupported or invalid encodings stop parsing that invitation. **Extract ICS** preserves the original bytes.
+
 [IMAP AI Trigger](docs/trigger.png) watches one or more exact folder paths, with a connection per folder. Choose **New Email**, **New Unread Email**, **New Attachment**, **Email Deleted**, **Flags Changed** or **Mailbox Changed**. Outputs contain a UID and folder identity. Use Get or Download for payloads.
 
 IDLE wakes the watcher on changes and the periodic check catches missed notifications. Polling uses only the configured interval. Transient failures reconnect with backoff. On first activation and after a UIDVALIDITY change, the watcher baselines existing messages. Deleted, Flags Changed and Mailbox Changed compare snapshots, so their cost scales with folder size and intermediate changes may be coalesced.
@@ -111,7 +115,7 @@ The example workflows are inactive. Document upload is also disabled. The red cr
 
 ## Calendar approval workflow
 
-Install `n8n-nodes-imap-agent@1.0.0` and [CalDAV Pro **4.1.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.1.0) in the same self-hosted n8n test instance and restart n8n.
+Install `n8n-nodes-imap-agent@1.0.1` and [CalDAV Pro **4.1.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.1.0) in the same self-hosted n8n test instance and restart n8n.
 
 1. Import [calendar.json](examples/calendar.json). Choose read-only IMAP credentials on the trigger and calendar reader. Use a test folder and a message arriving after activation.
 2. Select the same writable target calendar and credentials on both CalDAV nodes. Enable **Dry Run** on **Apply Approved Change** to rehearse with no writes, then disable it when ready. Set the workflow time zone for all-day and floating dates.
@@ -143,6 +147,6 @@ For an isolated IMAPS test, use Java 21 and download [GreenMail standalone 2.1.3
 
 For the local cross-node test, build CalDAV Pro 4.1.0 in a separate directory, install `Radicale==3.9.3` in an active Python environment and run `CALDAV_DIR=/path/to/caldav TEST_CALDAV=1 npm run test:imap`. It starts a disposable loopback calendar server.
 
-For release automation, configure trusted publishing in the npm package `n8n-nodes-imap-agent` for the GitHub repository `Daisytwo/n8n-nodes-imap-ai` with the workflow `publish.yml`. A published GitHub Release tagged `v<package version>` runs verification before publishing with provenance. Prereleases use the npm tag `next`. A normal push or pull request does not publish.
+Run `npm run test:coverage` to enforce the 90% line coverage minimum. Configure npm trusted publishing for `Daisytwo/n8n-nodes-imap-ai` and `publish.yml`. For stable releases, bump the package version and merge to `main` with the exact commit title `Release n8n-nodes-imap-agent <version> [publish npm]`. After CI passes, the workflow creates the tag and GitHub release and publishes the tested archive with provenance under `latest`. Alternatively, publish a GitHub release with a matching `v<version>` tag. Prereleases use `next`.
 
 MIT · [License](LICENSE)

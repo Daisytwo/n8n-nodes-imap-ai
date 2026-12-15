@@ -6,6 +6,7 @@ export interface Part {
 	contentType: string;
 	size?: number;
 	inline: boolean;
+	charset?: string;
 }
 export function parts(node?: MessageStructureObject): Part[] {
 	if (!node) return [];
@@ -23,6 +24,7 @@ export function parts(node?: MessageStructureObject): Part[] {
 		return [
 			{
 				part: node.part || '1',
+				...(node.parameters?.charset ? { charset: node.parameters.charset } : {}),
 				filename,
 				contentType,
 				size: node.size,
@@ -42,11 +44,13 @@ export function matching(list: Part[], filter: { filename?: string; mimeType?: s
 					: a.contentType === mime)),
 	);
 }
+export class DownloadLimitError extends Error {}
+
 export class Budget {
 	constructor(public remaining: number) {}
 	take(bytes: number) {
 		if (bytes > this.remaining)
-			throw new Error('Download size limit exceeded. Select fewer messages or parts.');
+			throw new DownloadLimitError('Download size limit exceeded. Select fewer messages or parts.');
 		this.remaining -= bytes;
 	}
 	async stream(client: ImapFlow, uid: number, part?: string) {

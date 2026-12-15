@@ -291,6 +291,76 @@ try {
 		await trigger.closeFunction();
 		trigger = undefined;
 	}
+	// Exercise the real IMAP BODYSTRUCTURE, decoded stream and cursor across reconnects.
+	const latin = Buffer.from(ics.replace('Planning', 'Prüfung Straße\r\nLOCATION:Köln'), 'latin1');
+	const mime = [
+		'Content-Type: multipart/mixed; boundary="m"',
+		'',
+		'--m',
+		'Content-Type: text/plain',
+		'',
+		'Hi',
+		'--m',
+		'Content-Type: text/calendar; charset=ISO-8859-1; method=REQUEST',
+		'Content-Disposition: attachment; filename="event.ics"',
+		'Content-Transfer-Encoding: base64',
+		'',
+		latin
+			.toString('base64')
+			.match(/.{1,76}/g)
+			.join('\r\n'),
+		'--m--',
+	].join('\r\n');
+	const invitation = (await one('append', { rawMessage: email('Latin', mime) })).json.uid;
+	const details = (await one('meetingDetails', { uid: invitation }, 'calendar')).json;
+	assert.equal(details.summary, 'Prüfung Straße');
+	assert.equal(details.location, 'Köln');
+	assert.match(
+		(await one('prepareSync', { uid: invitation }, 'calendar')).json.invitationIcs,
+		/Prüfung Straße/,
+	);
+	assert.deepEqual(
+		(await one('extractIcs', { uid: invitation }, 'calendar')).binary.data.data,
+		latin,
+	);
+
+	const big = (
+		await one('append', {
+			rawMessage: email(
+				'Large',
+				'Content-Type: text/plain\r\n\r\n' + 'hello world\r\n'.repeat(90000),
+			),
+		})
+	).json.uid;
+	const small = (await one('append', { rawMessage: email('Small') })).json.uid;
+	const progress = { uidValidity: Number(res[0].json.uidValidity), lastUidNext: big };
+	const warnings = [];
+	const resume = () =>
+		new ImapTrigger().trigger.call({
+			...common,
+			getCredentials: async () => ({ ...credentials, maxMB: 1 }),
+			getNode: () => ({ ...common.getNode(), typeVersion: 1 }),
+			getMode: () => 'trigger',
+			getWorkflowStaticData: () => progress,
+			getNodeParameter: (name, def) =>
+				({ mode: 'poll', fetchOptions: { includeBody: true } })[name] ?? def,
+			logger: { warn: (message) => warnings.push(message) },
+			emit: ([rows]) => emitted.push(...rows),
+		});
+	for (let i = 0; i < 2; i++) {
+		trigger = await resume();
+		await trigger.closeFunction();
+		trigger = undefined;
+	}
+	assert.deepEqual(
+		emitted.map((r) => r.json.uid),
+		[big, small],
+	);
+	assert.equal(emitted[0].json.skipReason, 'sizeLimitExceeded');
+	assert.equal(emitted[0].json.textPlain, undefined);
+	assert.match(emitted[1].json.textPlain, /Hello/);
+	assert.equal(warnings.length, 1);
+	console.log('Legacy trigger size limit, restart and ISO-8859-1 invitations passed');
 	console.log('GreenMail IMAPS integration passed');
 	if (process.env.TEST_CALDAV === '1') {
 		const { testCalendars } = await import('./caldav.mjs');

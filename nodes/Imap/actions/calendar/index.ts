@@ -5,6 +5,16 @@ import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
 import { parts, Budget } from '../../helpers/parts';
 import { integer, jsonSafe } from '../../helpers/policy';
 
+function calendarText(bytes: Buffer, charset = 'utf-8') {
+	try {
+		return new TextDecoder(charset.trim() || 'utf-8', { fatal: true }).decode(bytes);
+	} catch {
+		throw new Error(
+			'Invalid calendar encoding or unsupported MIME charset. Download the original ICS to inspect it.',
+		);
+	}
+}
+
 export function events(text: string, known?: number) {
 	const root = new ICAL.Component(ICAL.parse(text.replace(/^\uFEFF/, '')));
 	if (root.name !== 'vcalendar') throw new Error('Expected VCALENDAR');
@@ -82,8 +92,9 @@ export async function calendar(
 			part: file.part,
 			uidValidity: client.mailbox && String(client.mailbox.uidValidity),
 		};
+		const text = op === 'extractIcs' ? '' : calendarText(bytes, file.charset);
 		if (op === 'prepareSync') {
-			for (const group of invitations(bytes.toString('utf8'))) {
+			for (const group of invitations(text)) {
 				if (seen.has(group.invitationIcs)) continue;
 				seen.add(group.invitationIcs);
 				out.push({ json: jsonSafe({ ...base, ...group }) });
@@ -101,7 +112,7 @@ export async function calendar(
 				},
 			});
 		} else {
-			for (const e of events(bytes.toString('utf8'), known)) {
+			for (const e of events(text, known)) {
 				const key = JSON.stringify([e.eventUid, e.recurrenceId, e.sequence, e.method, e.cancelled]);
 				if (seen.has(key)) continue;
 				seen.add(key);
@@ -121,7 +132,7 @@ export async function calendar(
 						json: jsonSafe({
 							...base,
 							...e,
-							...(op === 'extractInvitation' ? { ics: bytes.toString('utf8') } : {}),
+							...(op === 'extractInvitation' ? { ics: text } : {}),
 						}),
 					});
 			}

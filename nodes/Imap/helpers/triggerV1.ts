@@ -2,7 +2,7 @@ import { buffer } from 'node:stream/consumers';
 import type { ImapFlow } from 'imapflow';
 import type { IDataObject, INodeExecutionData, ITriggerFunctions } from 'n8n-workflow';
 import { checkFolder, integer, jsonSafe } from './policy';
-import { Budget } from './parts';
+import { Budget, DownloadLimitError } from './parts';
 import { open, safeLogout } from './connection';
 import { parseRawEmail } from './parser';
 import { scan, type Cursor } from './watch';
@@ -71,9 +71,24 @@ export async function itemsV1(
 			continue;
 		}
 		const uid = integer(item.uid, 'UID');
-		if (Number(item.size) > maxBytes)
-			throw new Error('Trigger message exceeds credential size limit');
-		const raw = await buffer(await new Budget(maxBytes).stream(client, uid));
+		let raw: Buffer;
+		try {
+			if (Number(item.size) > maxBytes) throw new DownloadLimitError();
+			raw = await buffer(await new Budget(maxBytes).stream(client, uid));
+		} catch (error) {
+			if (!(error instanceof DownloadLimitError)) throw error;
+			ctx.logger.warn(
+				'IMAP trigger skipped content for UID ' +
+					uid +
+					' because it exceeds ' +
+					maxBytes +
+					' bytes.',
+			);
+			result.push({
+				json: { ...item, event, contentSkipped: true, skipReason: 'sizeLimitExceeded', maxBytes },
+			});
+			continue;
+		}
 		const parsed = await parseRawEmail(ctx, raw, uid, {
 			includeHeaders: options.includeHeaders,
 			includeAttachments: options.includeAttachments,

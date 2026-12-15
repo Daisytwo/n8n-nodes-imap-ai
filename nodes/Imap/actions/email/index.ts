@@ -41,12 +41,24 @@ export function cleanText(text: string, o: ReadOptions) {
 	)
 		return text;
 	let s = text.replace(/\r\n/g, '\n');
-	if (o.stripQuotes)
-		s = s
-			.split(/^(?:On .+ wrote:|Am .+ schrieb .+:|-----Original Message-----)\s*$/im)[0]
-			.split('\n')
-			.filter((l) => !/^>/.test(l.trimStart()))
-			.join('\n');
+	if (o.stripQuotes) {
+		const keep: string[] = [];
+		for (const line of s.split('\n')) {
+			const header = line.trimEnd().toLowerCase();
+			const marker = ' schrieb ';
+			const author = header.startsWith('am ') ? header.indexOf(marker, 'am '.length + 1) : -1;
+			if (
+				header === '-----original message-----' ||
+				(header.startsWith('on ') &&
+					header.endsWith(' wrote:') &&
+					header.length > 'on  wrote:'.length) ||
+				(author !== -1 && header.endsWith(':') && author + marker.length < header.length - 1)
+			)
+				break;
+			if (!line.trimStart().startsWith('>')) keep.push(line);
+		}
+		s = keep.join('\n');
+	}
 	if (o.stripSignature) s = s.split(/^-- ?$/m)[0];
 	return s
 		.trim()

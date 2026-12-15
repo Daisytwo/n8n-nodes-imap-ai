@@ -144,3 +144,84 @@ it('preserves the published continue-on-fail context and item link without messa
 		},
 	]);
 });
+
+it.each([
+	['ENOTFOUND', 'DNS'],
+	['ETIMEDOUT', 'timed out'],
+	['ECONNREFUSED', 'refused'],
+	['ECONNRESET', 'interrupted'],
+	['CERT_HAS_EXPIRED', 'certificate'],
+	['EPROTO', 'TLS'],
+	['AUTHENTICATIONFAILED', 'authentication'],
+])('classifies %s without exposing server messages', async (code, label) => {
+	const failure = { code, message: 'private server message' };
+	mock.connect.mockRejectedValue(failure);
+	const ctx = context();
+	await expect(open(ctx as any)).rejects.toThrow(label);
+	const test = new Imap().methods.credentialTest.testImap;
+	const result = await test.call(
+		ctx as any,
+		{ data: await ctx.getCredentials(), type: 'imapApi' } as any,
+	);
+	expect(result.status).toBe('Error');
+	expect(result.message).toContain(label);
+	expect(result.message).not.toContain('private');
+});
+it('explains OAuth refresh failure and a rejected second connection', async () => {
+	const ctx = context('imapGoogleOAuth2Api');
+	ctx.helpers.refreshOAuth2Token.mockRejectedValueOnce(new Error('private'));
+	mock.connect.mockRejectedValue({ authenticationFailed: true });
+	await expect(open(ctx as any)).rejects.toThrow('refresh failed');
+	await expect(open(ctx as any)).rejects.toThrow('authentication failed');
+});
+it('logs the failure category and retries without losing progress', async () => {
+	vi.useFakeTimers();
+	const ctx = { ...context(), logger: { warn: vi.fn() } };
+	const t = await new ImapTrigger().trigger.call(ctx as any);
+	mock.connect.mockRejectedValueOnce({ code: 'ENOTFOUND', message: 'private' });
+	mock.instances[0].close();
+	await vi.advanceTimersByTimeAsync(500);
+	expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining('DNS'));
+	expect(JSON.stringify(ctx.logger.warn.mock.calls)).not.toContain('private');
+	await vi.advanceTimersByTimeAsync(3000);
+	expect(ctx.emit).toHaveBeenCalledOnce();
+	await t.closeFunction!();
+});
+it('samples a v1 mailbox without changing production progress', async () => {
+	const ctx = {
+		...context(),
+		getMode: () => 'manual',
+		getNode: () => ({ typeVersion: 1, parameters: {} }),
+		getNodeParameter: (name: string, def: unknown) =>
+			name === 'triggerFilters' ? { subject: 'missing' } : def,
+	};
+	const t = await new ImapTrigger().trigger.call(ctx as any);
+	await t.manualTriggerFunction!();
+	expect(ctx.emit.mock.calls[0][0][0][0].json).toMatchObject({ _sample: true, mailbox: 'INBOX' });
+	expect(ctx.getWorkflowStaticData()).toEqual({});
+	expect(mock.instances[0].usable).toBe(false);
+});
+it('migrates the v1 watermark once even if two messages exceed the limit', async () => {
+	vi.useFakeTimers();
+	const state = { lastUidNext: 1, uidValidity: 7 };
+	const ctx = {
+		...context(),
+		getWorkflowStaticData: () => state,
+		logger: { warn: vi.fn() },
+		getNode: () => ({ typeVersion: 1, parameters: {} }),
+		getNodeParameter: (n: string, d: unknown) =>
+			n === 'fetchOptions' ? { includeHeaders: true } : d,
+	};
+	mock.connect.mockImplementation(() => {
+		mock.instances.at(-1).fetch = async function* (ids: number[]) {
+			for (const uid of ids) yield { uid, size: 30 * 1024 * 1024 };
+		};
+	});
+	const t = await new ImapTrigger().trigger.call(ctx as any);
+	expect(ctx.emit.mock.calls[0][0][0].map((r: any) => r.json.contentSkipped)).toEqual([true, true]);
+	expect(state).not.toHaveProperty('lastUidNext');
+	await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+	expect(ctx.emit).toHaveBeenCalledOnce();
+	expect(mock.instances).toHaveLength(1);
+	await t.closeFunction!();
+});

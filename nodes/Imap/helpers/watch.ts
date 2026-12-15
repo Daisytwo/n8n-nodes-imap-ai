@@ -33,16 +33,23 @@ export async function scan(
 	const current = ids.filter((uid) => changes || uid > state.last).sort((a, b) => a - b);
 	if (changes) state.flags = {};
 	const base = { mailbox: path, uidValidity: validity };
-	for (const group of chunks(current)) {
+	// Separate old and new UID batches so a routine flag scan needs no envelopes.
+	const split = event === 'changed' && old ? current.findIndex((uid) => uid > old.last) : -1;
+	const batches =
+		split > 0
+			? [...chunks(current.slice(0, split)), ...chunks(current.slice(split))]
+			: chunks(current);
+	for (const group of batches) {
+		const envelope = !!old && (!changes || (event === 'changed' && group[0] > old.last));
 		for await (const m of client.fetch(
 			group,
 			{
 				uid: true,
 				flags: true,
-				envelope: !changes || event === 'changed',
+				envelope,
 				bodyStructure: event === 'attachment',
-				size: detailed,
-				internalDate: detailed,
+				size: detailed && envelope,
+				internalDate: detailed && envelope,
 			},
 			{ uid: true },
 		)) {

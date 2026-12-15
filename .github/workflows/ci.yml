@@ -29,7 +29,7 @@ jobs:
         run: npm install --no-save n8n-workflow@${{ matrix.workflow }}
       - run: npm run build
       - run: npm run lint
-      - run: npm test
+      - run: npm run test:coverage
       - run: npm run check:package
       - uses: actions/setup-java@v5
         with:
