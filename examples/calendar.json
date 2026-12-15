@@ -54,7 +54,7 @@
       "id": "1db6bf24-e165-4ac3-9369-c43616da0761",
       "name": "Preview invitation",
       "type": "n8n-nodes-caldav-pro.calDav",
-      "typeVersion": 1,
+      "typeVersion": 2,
       "parameters": {
         "resource": "event",
         "operation": "previewInvitation",
@@ -153,7 +153,7 @@
       "id": "e3701d38-485e-42c5-ba3a-9b608de66e77",
       "name": "Apply approved change",
       "type": "n8n-nodes-caldav-pro.calDav",
-      "typeVersion": 1,
+      "typeVersion": 2,
       "parameters": {
         "resource": "event",
         "operation": "applyInvitation",
@@ -199,7 +199,7 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "parameters": {
-        "content": "### Vor dem Aktivieren\nIMAP, CalDAV Pro 3.6 und SMTP einrichten. In beiden CalDAV-Nodes denselben Kalender wählen. Beide Beispieladressen durch feste, eigene Adressen ersetzen. Die Freigabe gilt auch für Absagen und ganze Serien. Konflikte gehen in den unteren Zweig.",
+        "content": "### Vor dem Aktivieren\nIMAP, CalDAV Pro 4.1.0-rc.2 und SMTP einrichten. In beiden CalDAV-Nodes denselben Kalender wählen. Beide Beispieladressen durch feste, eigene Adressen ersetzen. Die Freigabe gilt auch für Absagen und ganze Serien. Konflikte gehen in den unteren Zweig.",
         "color": 5,
         "width": 470,
         "height": 190

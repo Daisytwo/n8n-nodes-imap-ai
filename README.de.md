@@ -4,6 +4,8 @@
 
 Das Paket enthält **IMAP (AI)** mit 35 Operationen und den **IMAP AI Trigger** mit sechs Ereignissen. Du kannst damit Postfächer durchsuchen, ausgewählte Dateien verarbeiten und Termine aus Einladungen lesen.
 
+**Installation.** Verwende die TGZ-Datei aus dem [GitHub-Build dieses Projekts](https://github.com/Daisytwo/n8n-nodes-imap-ai/actions/workflows/ci.yml) oder baue sie lokal. Das gleichnamige Paket in der öffentlichen npm-Registry gehört zu einem anderen Projekt. Falls es bereits installiert ist, verwende eine separate Testinstanz.
+
 ## Einstieg
 
 1. Installiere das Paket in einer selbst gehosteten n8n-Instanz. Für den Entwicklungsstand kannst du lokal ein npm-Paket bauen.
@@ -90,11 +92,11 @@ Alle Vorlagen sind inaktiv. Der Dokumentenupload ist zusätzlich deaktiviert. Ro
 
 ## Kalenderfreigabe einrichten
 
-Die [Vorlage](examples/calendar.json) verbindet IMAP AI **1.0.0-rc.1** mit [CalDAV Pro **3.6.0**](https://github.com/Daisytwo/n8n-nodes-caldav-pro). Beide Pakete liegen als Installationsarchive in den erfolgreichen GitHub-Actions-Läufen. Die Versionsnummern beziehen sich auf den Quellcode. Die Vorlagen enthalten keine Zugangsdaten.
+Die [Vorlage](examples/calendar.json) verbindet IMAP AI **1.0.0-rc.1** mit [CalDAV Pro **4.1.0-rc.2**](https://github.com/Daisytwo/n8n-nodes-caldav-pro). Beide Pakete liegen als Installationsarchive in den erfolgreichen GitHub-Actions-Läufen. Die Versionsnummern beziehen sich auf den Quellcode. Die Vorlagen enthalten keine Zugangsdaten.
 
 1. Entpacke die beiden ZIP-Downloads. Installiere die enthaltenen TGZ-Dateien in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
 2. Importiere die Vorlage und wähle für den Trigger und **Prepare Calendar Sync** ein IMAP-Konto mit Leserechten. Beginne mit einem Testordner. Der Trigger beachtet nur Nachrichten, die nach der Aktivierung eintreffen.
-3. Verwende in **Preview Invitation** und **Apply Approved Change** dieselben CalDAV-Zugangsdaten und denselben beschreibbaren Zielkalender. Kontrolliere die Zeitzone des Workflows.
+3. Verwende in **Preview Invitation** und **Apply Approved Change** dieselben CalDAV-Zugangsdaten und denselben beschreibbaren Zielkalender. Kontrolliere die Zeitzone des Workflows. In CalDAV Pro 4.1.0-rc.1 fehlen die Freigabeoperationen. Für einen Test ohne Schreibzugriff aktiviere **Dry Run** in **Apply Approved Change** und deaktiviere die Option erst nach der Prüfung.
 4. Hinterlege in **Request Approval** deine SMTP-Zugangsdaten und ersetze beide Adressen mit der Endung `.invalid` durch feste eigene Adressen. Nur die vorgesehene Person sollte das Freigabepostfach lesen. Für die Antwort muss sie die n8n-Webhook-Adresse erreichen können.
 5. Prüfe mit einer Testeinladung zuerst **Ablehnen**, dann **Freigeben**. Die Vorlage wartet bis zu 24 Stunden je Entscheidung. Eine genehmigte Absage darf auch den gesamten verwalteten Termin löschen. Deaktiviere dafür bei Bedarf **Allow Delete** und **Entire Series**.
 
@@ -123,7 +125,7 @@ npm pack
 
 Installiere das erzeugte npm-Archiv im `nodes`-Verzeichnis einer n8n-Testinstanz und starte sie neu. Für den IMAPS-Test benötigst du Java 21 und [GreenMail 2.1.3](https://repo.maven.apache.org/maven2/com/icegreen/greenmail-standalone/2.1.3/greenmail-standalone-2.1.3.jar) als `greenmail.jar`. Starte nach dem Build `npm run test:imap`. Das Skript prüft die Datei und startet einen temporären lokalen Server auf den Ports 3993 und 8080.
 
-Für den gemeinsamen Test erstelle den Build von CalDAV Pro 3.6.0 in einem zweiten Verzeichnis, installiere `Radicale==3.9.3` in einer aktiven Python-Umgebung und starte `CALDAV_DIR=/pfad/zu/caldav TEST_CALDAV=1 npm run test:imap`. Die Tests erstellen einen lokalen Testkalender.
+Für den gemeinsamen Test erstelle den Build von CalDAV Pro 4.1.0-rc.2 in einem zweiten Verzeichnis, installiere `Radicale==3.9.3` in einer aktiven Python-Umgebung und starte `CALDAV_DIR=/pfad/zu/caldav TEST_CALDAV=1 npm run test:imap`. Die Tests erstellen einen lokalen Testkalender.
 
 Für npm-Veröffentlichungen muss Trusted Publishing mit `publish.yml` im npm-Projekt eingerichtet sein. Ein veröffentlichtes GitHub-Release mit passendem Versions-Tag startet die Prüfungen und anschließend die Veröffentlichung.
 

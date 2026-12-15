@@ -115,3 +115,13 @@ it('requires a separate decision for each approved write', () => {
 	expect(workflow.connections[action('sendAndWait').name].main[0][0].node).toBe(apply.name);
 	expect(workflow.nodes.filter((n: any) => n.type.endsWith('.calDav'))).toHaveLength(2);
 });
+it('uses CalDAV Pro 4.1 version 2 and keeps the selected calendar consistent', () => {
+	const workflow = JSON.parse(readFileSync('examples/calendar.json', 'utf8'));
+	const nodes = workflow.nodes.filter((node: any) => node.type === 'n8n-nodes-caldav-pro.calDav');
+	expect(nodes.map((n: any) => [n.typeVersion, n.parameters.operation])).toEqual([
+		[2, 'previewInvitation'],
+		[2, 'applyInvitation'],
+	]);
+	expect(nodes[1].parameters.calendar).toBe(nodes[0].parameters.calendar);
+	expect(nodes[1].parameters.invitationIcs).toContain('Review snapshot');
+});

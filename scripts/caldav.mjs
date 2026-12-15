@@ -66,7 +66,7 @@ export async function testCalendars(one, email, parts, ics) {
 		const [[item]] = await new CalDav().execute.call({
 			getCredentials: async () => ({ serverUrl: base, username: 'demo', password: 'demo' }),
 			helpers: { httpRequestWithAuthentication: async (_, opts) => req(opts) },
-			getNode: () => ({ name: 'Calendar', parameters: values }),
+			getNode: () => ({ name: 'Calendar', typeVersion: 2, parameters: values }),
 			getNodeParameter: (name, _, def) => values[name] ?? def,
 			getInputData: () => [{ json: {} }],
 			getTimezone: () => 'Europe/Berlin',
@@ -118,6 +118,10 @@ export async function testCalendars(one, email, parts, ics) {
 		const meeting = ics.replace('20270101', '20370101').replace('20270101', '20370101');
 		const plan = await preview(meeting);
 		assert.equal(plan.action, 'create');
+		const rehearsal = await apply(plan, { dryRun: true });
+		assert.equal(rehearsal.changesApplied, false);
+		assert.equal(rehearsal.applied, false);
+		assert.equal((await preview(meeting)).action, 'create');
 		assert.equal((await apply(plan, { approved: false })).status, 'declined');
 		const conflict = await run({
 			operation: 'create',
@@ -131,7 +135,9 @@ export async function testCalendars(one, email, parts, ics) {
 		assert.equal(busy.conflicts.length, 1);
 		assert.equal((await apply(busy)).reason, 'conflicts');
 		await run({ operation: 'delete', calendar: other, eventUrl: conflict.url });
-		const first = await apply(await preview(meeting));
+		const first = await apply(await preview(meeting), { returnFullEvent: true });
+		assert.equal(first.uid, 'meeting-1');
+		assert.equal(first.summary, 'Planning');
 		assert.equal(first.applied, true);
 		assert.equal((await preview(meeting)).reason, 'alreadyCurrent');
 		const update = meeting.replace('Planning', 'Moved').replace('SEQUENCE:2', 'SEQUENCE:3');
@@ -154,6 +160,9 @@ export async function testCalendars(one, email, parts, ics) {
 		const deletion = await preview(cancel);
 		assert.equal(deletion.action, 'delete');
 		assert.equal((await apply(deletion)).reason, 'deleteNotEnabled');
+		const previewDelete = await apply(deletion, { allowDelete: true, dryRun: true });
+		assert.equal(previewDelete.status, 'dryRun');
+		assert.equal((await run({ operation: 'get', eventUrl: first.url })).summary, 'Moved');
 		assert.equal((await apply(deletion, { allowDelete: true })).applied, true);
 		assert.equal((await preview(meeting)).reason, 'previouslyCancelled');
 		const repeat = meeting
