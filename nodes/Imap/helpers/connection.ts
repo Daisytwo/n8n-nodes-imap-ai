@@ -127,7 +127,7 @@ export async function open(context: Context, idle = false) {
 			throw new ConnectionFailure(failureReason(retry));
 		}
 	}
-	return { client, permissions };
+	return { client, permissions, user: String(data.user || '') };
 }
 export async function safeLogout(client?: ImapFlow) {
 	if (!client) return;

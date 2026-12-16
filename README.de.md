@@ -4,7 +4,7 @@
 
 Das Paket enthält **IMAP (AI)** mit 35 Operationen und den **IMAP AI Trigger** mit sechs Ereignissen. Du kannst damit Postfächer durchsuchen, ausgewählte Dateien verarbeiten und Termine aus Einladungen lesen.
 
-**Installation** · Für Version **1.1.2** gib in n8n unter **Einstellungen → Community Nodes** den Paketnamen [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) ein. Das GitHub-Repository heißt `n8n-nodes-imap-ai`. Wenn du bereits Version 0.4.0 verwendest, lies vor dem Update die [Hinweise zum Umstieg](#umstieg-von-npm-040).
+**Installation** · Für Version **1.2.0** gib in n8n unter **Einstellungen → Community Nodes** den Paketnamen [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) ein. Das GitHub-Repository heißt `n8n-nodes-imap-ai`. Wenn du bereits Version 0.4.0 verwendest, lies vor dem Update die [Hinweise zum Umstieg](#umstieg-von-npm-040).
 
 ## Einstieg
 
@@ -54,7 +54,7 @@ Bei **Allowed Folders** kommt ein vollständiger Pfad in jede Zeile. Leer bedeut
 | --- | --- |
 | [Lesen](docs/read.png) | Suchen, Zählen, einzelne oder neueste Nachricht abrufen, Konversation finden |
 | [Ablage](docs/move.png) | Verschieben, mehrere Nachrichten verschieben, kopieren, archivieren, Papierkorb, wiederherstellen und endgültig löschen |
-| [Markierungen und Entwürfe](docs/write.png) | Flag setzen und entfernen, gelesen oder ungelesen markieren, mehrere Nachrichten als gelesen markieren, Entwurf speichern und RFC822 hinzufügen |
+| [Markierungen und Entwürfe](docs/write.png) | Flag setzen und entfernen, gelesen oder ungelesen markieren, mehrere Nachrichten als gelesen markieren, Entwurf oder Antwort-Entwurf speichern und RFC822 hinzufügen |
 | [Ordner](docs/folders.png) | Auflisten, Status, Speicherkontingent, Verbindungstest, erstellen, umbenennen und löschen |
 | [Downloads](docs/files.png) | Anhänge auflisten oder herunterladen und EML exportieren |
 | [Einladungen](docs/invites.png) | Einladung mit ICS-Text extrahieren, ICS-Datei abrufen, Termindaten lesen, Änderung und Absage erkennen, CalDAV-Abgleich vorbereiten |
@@ -79,9 +79,20 @@ Textbereinigung entfernt bei Bedarf Zitatzeilen und übliche Signaturtrenner. Di
 
 ### Änderungen im Postfach
 
-Bei Sammelaktionen gibst du UIDs eines Ordners durch Kommas getrennt ein. **Expected UIDVALIDITY** schützt vor veralteten Zuordnungen. Archiv, Entwürfe und Papierkorb können bei entsprechender Serverunterstützung automatisch erkannt werden. Alternativ wählst du den Zielordner aus. **Restore** verwendet standardmäßig INBOX. **Save Draft** versendet keine E-Mail.
+Bei Sammelaktionen gibst du UIDs eines Ordners durch Kommas getrennt ein. **Expected UIDVALIDITY** schützt vor veralteten Zuordnungen. Archiv, Entwürfe und Papierkorb können bei entsprechender Serverunterstützung automatisch erkannt werden. Alternativ wählst du den Zielordner aus. **Restore** verwendet standardmäßig INBOX. **Save Draft** und **Save Reply Draft** versenden keine E-Mail.
 
 Endgültiges Löschen von Nachrichten erfordert UIDPLUS. Beim Verschieben ohne MOVE prüft die Node die Kopierbestätigung vor dem Entfernen der Quelle. Bei einer Kopie ohne UID-Zuordnung meldet sie `unconfirmed`. Prüfe bei einem Fehler beide Ordner vor einem erneuten Versuch. Eine erfolgreiche Entfernung bezieht sich auf den ausgewählten Ordner.
+
+### Antwort-Entwürfe
+
+**Save Reply Draft** beantwortet die Nachricht mit der angegebenen UID und speichert das Ergebnis im Entwurfsordner oder in einem Ordner deiner Wahl. Dein Mailprogramm zeigt den Entwurf im selben Verlauf.
+
+- Der Entwurf geht an Reply-To oder den Absender. Beantwortest du eine eigene Nachricht, geht er an deren Empfänger.
+- **Reply to All** setzt die übrigen Empfänger in Cc. Deine eigene Adresse fehlt dabei, wenn sie der Benutzer der Zugangsdaten ist oder unter **From** steht. Trage bei einem Alias **From** ein.
+- **Quote Original Message** hängt den ursprünglichen Text unter deinen und ist zunächst an. HTML-Nachrichten werden als Text zitiert, ohne Bilder und Formatierung.
+- Unter **Options** ergänzt du From, Cc, Bcc, Anhänge aus Binärfeldern und einen HTML-Text. Das gilt auch für **Save Draft**.
+
+Die ursprüngliche Nachricht bleibt unverändert und gilt nicht als beantwortet, denn es wurde noch nichts versendet. Ihre Anhänge werden nicht übernommen.
 
 ## Trigger
 
@@ -100,7 +111,9 @@ Der Trigger gibt UID und Ordner aus. Den Inhalt holst du mit Get oder Download, 
 | Links in HTML Text | Siehe [Ausgabeformate](#suche-und-ausgabe) |
 | One Execution per Item | Startet für jede Nachricht oder Änderung einen eigenen Lauf. Sonst teilen sich gleichzeitig eintreffende Nachrichten einen Lauf. |
 
-Alle vier sind zunächst aus, bestehende Trigger geben also dasselbe aus wie bisher. Getrennte Läufe können parallel arbeiten. Schritte wie das Anlegen eines Ordners müssen deshalb auch doppelt funktionieren. Begrenze die Zahl gleichzeitiger Läufe in n8n, wenn sich viele Nachrichten anstauen können.
+Mit **Filters** startet der Workflow nur bei passenden neuen Nachrichten. **From Contains**, **Recipient Contains** (An und Cc) und **Subject Contains** nehmen einen Wert pro Zeile, einer davon genügt. Füllst du mehrere Felder aus, müssen alle zutreffen. Groß- und Kleinschreibung spielt keine Rolle. Übersprungene Nachrichten werden nicht heruntergeladen und auch nach einer Änderung des Filters nicht nachgemeldet. Die Filter gelten für New Email, New Unread Email und New Attachment.
+
+Alle Optionen und Filter sind zunächst aus, bestehende Trigger geben also dasselbe aus wie bisher. Getrennte Läufe können parallel arbeiten. Schritte wie das Anlegen eines Ordners müssen deshalb auch doppelt funktionieren. Begrenze die Zahl gleichzeitiger Läufe in n8n, wenn sich viele Nachrichten anstauen können.
 
 Eine Nachricht über dem Größenlimit der Zugangsdaten kommt mit Metadaten, `contentSkipped: true` und `skipReason: "sizeLimitExceeded"` an. Schlägt das Lesen einer Nachricht fünfmal hintereinander fehl, kommt sie mit `skipReason: "unreadable"` an und hält spätere Nachrichten nicht auf. Prüfe `{{ $json.contentSkipped === true }}` vor der Inhaltsverarbeitung.
 
@@ -120,9 +133,9 @@ Alle Vorlagen sind inaktiv. Der Dokumentenupload ist zusätzlich deaktiviert. Ro
 
 ## Kalenderfreigabe einrichten
 
-Die [Vorlage](examples/calendar.json) verbindet **n8n-nodes-imap-agent 1.1.2** mit [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0). Die Vorlage enthält keine Zugangsdaten.
+Die [Vorlage](examples/calendar.json) verbindet **n8n-nodes-imap-agent 1.2.0** mit [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0). Die Vorlage enthält keine Zugangsdaten.
 
-1. Installiere `n8n-nodes-imap-agent@1.1.2` und `n8n-nodes-caldav-pro@4.2.0` in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
+1. Installiere `n8n-nodes-imap-agent@1.2.0` und `n8n-nodes-caldav-pro@4.2.0` in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
 2. Importiere die Vorlage und wähle für den Trigger und **Prepare Calendar Sync** ein IMAP-Konto mit Leserechten. Beginne mit einem Testordner. Der Trigger beachtet nur Nachrichten, die nach der Aktivierung eintreffen.
 3. Verwende in **Preview Invitation** und **Apply Approved Change** dieselben CalDAV-Zugangsdaten und denselben beschreibbaren Zielkalender. Kontrolliere die Zeitzone des Workflows. Für einen Test ohne Schreibzugriff aktiviere **Dry Run** in **Apply Approved Change** und deaktiviere die Option erst nach der Prüfung.
 4. Hinterlege in **Request Approval** deine SMTP-Zugangsdaten und ersetze beide Adressen mit der Endung `.invalid` durch feste eigene Adressen. Nur die vorgesehene Person sollte das Freigabepostfach lesen. Für die Antwort muss sie die n8n-Webhook-Adresse erreichen können.

@@ -1,5 +1,6 @@
 import type { ImapFlow } from 'imapflow';
 import type { IDataObject } from 'n8n-workflow';
+import { matches, type MessageFilter } from './filter';
 import { parts } from './parts';
 import { chunks, jsonSafe } from './policy';
 
@@ -14,6 +15,7 @@ export async function scan(
 	event: string,
 	prior?: Cursor,
 	detailed = false,
+	filter?: MessageFilter,
 ) {
 	if (!client.mailbox) throw new Error('Mailbox closed');
 	const validity = String(client.mailbox.uidValidity);
@@ -62,6 +64,7 @@ export async function scan(
 				const attachments = parts(m.bodyStructure);
 				if (event === 'unread' && flags.includes('\\Seen')) continue;
 				if (event === 'attachment' && !attachments.length) continue;
+				if (filter && !matches(m.envelope ?? {}, filter)) continue;
 				items.push(
 					jsonSafe({
 						...base,

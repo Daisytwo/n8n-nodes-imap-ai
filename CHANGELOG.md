@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 — 2026-12-16
+
+- **Save Reply Draft** answers a message in its conversation, with the right recipients, subject and reply headers. It can reply to all and quotes the original text. It sends nothing and leaves the original unchanged.
+- **Save Draft** and **Save Reply Draft** accept From, Cc, Bcc, attachments from binary fields and an HTML body under **Options**.
+- Version 2 triggers can filter new messages by sender, recipient and subject under **Filters**. Skipped messages are not downloaded.
+- All options are off by default. Existing nodes and triggers keep their output.
+
 ## 1.1.2 — 2026-12-16
 
 - Bundle all third-party libraries into the package. It no longer installs dependencies of its own, so updating in a running n8n no longer fails with "The specified package could not be loaded" when a library moves to another folder. Version 1.1.1 still had this problem when updating from 0.4.0.

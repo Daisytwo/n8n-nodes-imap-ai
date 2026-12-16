@@ -65,6 +65,7 @@ function lookup(
 }
 const uidOps = [
 	'get',
+	'replyDraft',
 	'getThread',
 	'move',
 	'copy',
@@ -210,6 +211,7 @@ export const properties: INodeProperties[] = [
 		move: ['Move', 'Move an email to another folder'],
 		restore: ['Restore', 'Move an email back to a chosen folder'],
 		saveDraft: ['Save Draft', 'Save a draft without sending'],
+		replyDraft: ['Save Reply Draft', 'Save a reply to a message as a draft without sending'],
 		search: ['Search', 'Find messages by sender, content, dates or attachments'],
 		trash: ['Move to Trash', 'Move a message to the trash folder'],
 		unflag: ['Unflag', 'Remove a flag or keyword'],
@@ -283,7 +285,14 @@ export const properties: INodeProperties[] = [
 	}),
 	lookup('targetFolder', 'Target Folder', '', ['email'], ['move', 'copy', 'bulkMove']),
 	lookup('targetFolder', 'Restore Folder', 'INBOX', ['email'], ['restore']),
-	lookup('targetFolder', 'Special Folder', '', ['email'], ['archive', 'trash', 'saveDraft'], true),
+	lookup(
+		'targetFolder',
+		'Special Folder',
+		'',
+		['email'],
+		['archive', 'trash', 'saveDraft', 'replyDraft'],
+		true,
+	),
 	lookup('flag', 'Flag', '\\Flagged', ['email'], ['flag', 'unflag']),
 	{
 		...toggle(
@@ -363,8 +372,37 @@ export const properties: INodeProperties[] = [
 	field('draftSubject', 'Subject', { displayOptions: show(['email'], ['saveDraft']) }),
 	field('draftBody', 'Body', {
 		typeOptions: { rows: 5 },
-		displayOptions: show(['email'], ['saveDraft']),
+		displayOptions: show(['email'], ['saveDraft', 'replyDraft']),
 	}),
+	{
+		...toggle(
+			'replyAll',
+			'Reply to All',
+			'add the other recipients of the message as Cc. Your own address is left out if it is the user of the credential or set as From.',
+		),
+		displayOptions: show(['email'], ['replyDraft']),
+	},
+	{
+		...toggle('quoteOriginal', 'Quote Original Message', 'add the text of the message below yours'),
+		default: true,
+		displayOptions: show(['email'], ['replyDraft']),
+	},
+	{
+		...collection('draftOptions', 'Options', [
+			field('attachments', 'Attachment Binary Fields', {
+				placeholder: 'data, attachment_0',
+				description: 'Input binary fields to attach, separated by commas',
+			}),
+			field('bcc', 'Bcc', { description: 'Addresses separated by commas' }),
+			toggle('html', 'Body Is HTML', 'save the body as HTML with a plain text version'),
+			field('cc', 'Cc', { description: 'Addresses separated by commas' }),
+			field('from', 'From', {
+				placeholder: 'Name <name@example.org>',
+				description: 'Sender address. Leave empty to let your mail program fill it in.',
+			}),
+		]),
+		displayOptions: show(['email'], ['saveDraft', 'replyDraft']),
+	},
 ];
 
 export function forVersion(version: number, fields: INodeProperties[]): INodeProperties[] {
@@ -411,6 +449,30 @@ export const triggerV1 = forVersion(1, [
 		typeOptions: { minValue: 1, maxValue: 50 },
 	},
 ]);
+
+const anyLine = 'One value per line. Any of them is enough. Upper and lower case do not matter.';
+export const triggerV2Filters: INodeProperties = {
+	...collection('filters', 'Filters', [
+		field('from', 'From Contains', {
+			typeOptions: { rows: 2 },
+			placeholder: 'shop.example',
+			description: 'Part of the sender name or address. ' + anyLine,
+		}),
+		field('to', 'Recipient Contains', {
+			typeOptions: { rows: 2 },
+			placeholder: 'invoices@example.org',
+			description: 'Part of a name or address in To or Cc. ' + anyLine,
+		}),
+		field('subject', 'Subject Contains', {
+			typeOptions: { rows: 2 },
+			placeholder: 'invoice',
+			description: 'Part of the subject. ' + anyLine,
+		}),
+	]),
+	placeholder: 'Add Filter',
+	description: 'Only start for messages that match every field you add. Others are skipped.',
+	displayOptions: { show: { '@version': [2], event: ['attachment', 'new', 'unread'] } },
+};
 
 export const triggerV2Options = forVersion(2, [
 	collection('options', 'Options', [

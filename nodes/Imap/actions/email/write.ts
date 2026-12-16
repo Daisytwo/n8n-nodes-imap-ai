@@ -1,8 +1,8 @@
 import type { ImapFlow } from 'imapflow';
-import type { IExecuteFunctions } from 'n8n-workflow';
-import { MailComposer } from '../../vendor';
+import type { IDataObject, IExecuteFunctions } from 'n8n-workflow';
 import { checkFolder, integer, jsonSafe, select, uids, type Policy } from '../../helpers/policy';
 import { resolveSequence, sequenceOps } from '../../helpers/uidSequence';
+import { compose, type DraftSource } from './draft';
 
 const byUid = { uid: true };
 export async function setFlags(client: ImapFlow, list: number[], flag: string, add: boolean) {
@@ -48,31 +48,31 @@ export async function write(
 	op: string,
 	i: number,
 	p: Policy,
+	source: DraftSource,
 ) {
 	const param = (name: string) => String(ctx.getNodeParameter(name, i, '') ?? '');
-	if (op === 'append' || op === 'saveDraft') {
-		const draft = op === 'saveDraft';
+	if (['append', 'saveDraft', 'replyDraft'].includes(op)) {
+		const draft = op !== 'append';
 		const dest = draft
 			? await resolveTarget(client, p, param('targetFolder'), '\\Drafts')
 			: mailbox;
 		let raw: Buffer;
+		let details: IDataObject | undefined;
 		if (draft) {
-			raw = await new MailComposer({
-				to: param('draftTo'),
-				subject: param('draftSubject'),
-				text: param('draftBody'),
-				disableFileAccess: true,
-				disableUrlAccess: true,
-			})
-				.compile()
-				.build();
+			({ raw, details } = await compose(
+				ctx,
+				client,
+				i,
+				p,
+				op === 'replyDraft' ? source : undefined,
+			));
 		} else if (param('appendSource') === 'binary') {
 			raw = await ctx.helpers.getBinaryDataBuffer(i, param('binaryProperty') || 'data');
 		} else raw = Buffer.from(param('rawMessage'), 'utf8');
 		if (!raw.length || raw.length > p.maxBytes) throw new Error('Empty or oversized message');
 		const result = await client.append(dest, raw, draft ? ['\\Draft'] : []);
 		if (!result) throw new Error('APPEND not confirmed');
-		return jsonSafe({ appended: true, mailbox: dest, draft, result, uid: result.uid });
+		return jsonSafe({ appended: true, mailbox: dest, draft, result, uid: result.uid, ...details });
 	}
 	await select(client, mailbox, param('uidValidity'));
 	const legacy =

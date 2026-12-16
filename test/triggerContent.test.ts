@@ -5,7 +5,14 @@ import { ImapTrigger } from '../nodes/Imap/ImapTrigger.node';
 import { Imap } from '../nodes/Imap/Imap.node';
 import { parseRawEmail } from '../nodes/Imap/helpers/parser';
 
-type Mail = { raw?: string; seen?: boolean; size?: number; broken?: boolean; structure?: object };
+type Mail = {
+	raw?: string;
+	seen?: boolean;
+	size?: number;
+	broken?: boolean;
+	structure?: object;
+	envelope?: object;
+};
 const server = vi.hoisted(() => ({
 	mails: new Map<number, any>(),
 	downloads: [] as number[],
@@ -41,7 +48,11 @@ vi.mock('imapflow', async () => {
 						flags: new Set(mail.seen ? ['\\Seen'] : []),
 						size: query.size ? (mail.size ?? mail.raw.length) : undefined,
 						envelope: query.envelope
-							? { subject: 'Mail ' + uid, from: [{ name: 'A', address: 'a@example.org' }] }
+							? {
+									subject: 'Mail ' + uid,
+									from: [{ name: 'A', address: 'a@example.org' }],
+									...mail.envelope,
+								}
 							: undefined,
 						bodyStructure: query.bodyStructure ? mail.structure : undefined,
 					};
@@ -254,6 +265,86 @@ describe('one execution per item', () => {
 			await t.stop();
 		},
 	);
+});
+
+describe('filters for new messages', () => {
+	const shop = { from: [{ name: 'Shop Grün', address: 'info@shop.example' }] };
+	const mails = () => {
+		arrive(2, { envelope: { ...shop, subject: 'Deine RECHNUNG' } });
+		arrive(3, { envelope: { subject: 'Rechnung', to: [{ address: 'me@example.org' }] } });
+		arrive(4, { envelope: { ...shop, subject: 'Newsletter' } });
+		arrive(5, { envelope: { subject: undefined, from: undefined } });
+		arrive(6, { envelope: { subject: 'Quittung', cc: [{ address: 'Me@Example.org' }] } });
+	};
+	const uids = (t: Awaited<ReturnType<typeof start>>) =>
+		t
+			.json()
+			.map((j: any) => j.uid)
+			.sort();
+	it.each([
+		[{ from: 'shop.example' }, [2, 4]],
+		[{ from: 'shop gru\u0308n' }, [2, 4]],
+		[{ subject: 'rechnung\n\n quittung ' }, [2, 3, 6]],
+		[{ to: 'me@example.org' }, [3, 6]],
+		[{ from: 'SHOP', subject: 'rechnung' }, [2]],
+		[{ from: 'nobody' }, []],
+		[{ from: ' \n', subject: '' }, [2, 3, 4, 5, 6]],
+	])('applies %j', async (filters, expected) => {
+		mails();
+		const t = await start({ filters }, after(1));
+		expect(uids(t)).toEqual(expected);
+		// Skipped messages are done and do not come back later.
+		expect(t.state[key].last).toBe(6);
+		await t.stop();
+	});
+	it('does not download skipped messages', async () => {
+		mails();
+		const t = await start(
+			{
+				filters: { subject: 'Newsletter' },
+				options: { includeBody: true, separateExecutions: true },
+			},
+			after(1),
+		);
+		expect(t.executions()).toEqual([[4]]);
+		expect(server.downloads).toEqual([4]);
+		expect(t.state[key].last).toBe(6);
+		await t.stop();
+	});
+	it('combines with the event and ignores a hidden filter of other events', async () => {
+		arrive(2, { seen: true, envelope: shop });
+		arrive(3, { envelope: shop });
+		const unread = await start(
+			{ event: 'unread', filters: { from: 'shop' } },
+			after(1, '[null,"INBOX","unread"]'),
+		);
+		expect(uids(unread)).toEqual([3]);
+		await unread.stop();
+		const name = '[null,"INBOX","changed"]';
+		const all = await start(
+			{ event: 'changed', filters: { from: 'nobody' } },
+			{ [name]: { validity: '7', last: 2, flags: { 1: [], 2: [] } } },
+		);
+		expect(all.json().map((j: any) => [j.uid, j.event])).toEqual([
+			[2, 'flags'],
+			[3, 'new'],
+			[1, 'deleted'],
+		]);
+		await all.stop();
+	});
+	it('is offered for new messages on version 2 only', () => {
+		const { properties } = new ImapTrigger().description;
+		const visible = (typeVersion: number, event: string) =>
+			properties.some(
+				(p) =>
+					p.name === 'filters' &&
+					NodeHelpers.displayParameter({ event }, p, { typeVersion } as any, null),
+			);
+		expect(visible(2, 'new')).toBe(true);
+		expect(visible(2, 'unread')).toBe(true);
+		expect(visible(2, 'changed')).toBe(false);
+		expect(visible(1, 'new')).toBe(false);
+	});
 });
 
 it('offers the new options on version 2 only and leaves them off', () => {

@@ -2,8 +2,7 @@ import type { IExecuteFunctions, IDataObject, INodeExecutionData } from 'n8n-wor
 import type { ImapFlow, FetchMessageObject, SearchObject } from 'imapflow';
 import { simpleParser } from '../../vendor';
 import { buildSearchQuery, type Filters } from '../../helpers/search';
-import { buffer } from 'node:stream/consumers';
-import { Budget, parts, matching, previewPart } from '../../helpers/parts';
+import { Budget, parts, matching } from '../../helpers/parts';
 import {
 	integer,
 	select,
@@ -14,7 +13,8 @@ import {
 	type Policy,
 } from '../../helpers/policy';
 import { parseRawEmail } from '../../helpers/parser';
-import { htmlText, type TextLinks } from '../../helpers/htmlText';
+import type { TextLinks } from '../../helpers/htmlText';
+import { previewText } from '../../helpers/preview';
 import { setFlags } from './write';
 
 export interface ReadOptions {
@@ -213,21 +213,7 @@ async function render(
 		json.headers = Object.fromEntries((await simpleParser(m.headers)).headers.entries());
 	}
 	if (o.format === 'compact') {
-		const part = previewPart(m.bodyStructure);
-		let preview = '';
-		if (part) {
-			const bytes = await buffer(await budget.stream(client, h.uid, part.part || '1'));
-			preview = bytes.toString('utf8');
-			const links = o.textLinks ?? 'all';
-			if (part.type.toLowerCase() === 'text/html' && links !== 'all') {
-				preview = await htmlText(preview, links);
-			} else if (part.type.toLowerCase() === 'text/html') {
-				const parsed = await simpleParser(
-					Buffer.concat([Buffer.from('Content-Type: text/html; charset=utf-8\r\n\r\n'), bytes]),
-				);
-				preview = parsed.text || '';
-			}
-		}
+		const preview = await previewText(client, budget, h.uid, m.bodyStructure, o.textLinks ?? 'all');
 		json = jsonSafe({
 			uid: h.uid,
 			mailbox: h.mailbox,

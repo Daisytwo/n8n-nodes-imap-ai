@@ -17,10 +17,10 @@ import { calendar } from './actions/calendar';
 
 export async function route(
 	ctx: IExecuteFunctions,
-	session: Awaited<ReturnType<typeof open>>,
+	session: Pick<Awaited<ReturnType<typeof open>>, 'client' | 'permissions'> & { user?: string },
 	i: number,
 ): Promise<INodeExecutionData[]> {
-	const { client, permissions: p } = session;
+	const { client, permissions: p, user } = session;
 	const param = (name: string, defaultValue = '') =>
 		String(ctx.getNodeParameter(name, i, defaultValue));
 	const op = param('operation');
@@ -58,7 +58,7 @@ export async function route(
 			authorize(p, resource, 'markRead');
 		if (['search', 'get', 'getThread', 'getLatest', 'count'].includes(op))
 			return read(ctx, client, mailbox, op, i, p, budget);
-		return [{ json: await write(ctx, client, mailbox, op, i, p) }];
+		return [{ json: await write(ctx, client, mailbox, op, i, p, { mailbox, budget, user }) }];
 	}
 	const uid = integer(param('uid'), 'UID');
 	await select(client, mailbox, param('uidValidity'));
