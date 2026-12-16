@@ -4,7 +4,7 @@
 
 Das Paket enthält **IMAP (AI)** mit 35 Operationen und den **IMAP AI Trigger** mit sechs Ereignissen. Du kannst damit Postfächer durchsuchen, ausgewählte Dateien verarbeiten und Termine aus Einladungen lesen.
 
-**Installation** · Für Version **1.2.0** gib in n8n unter **Einstellungen → Community Nodes** den Paketnamen [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) ein. Das GitHub-Repository heißt `n8n-nodes-imap-ai`. Wenn du bereits Version 0.4.0 verwendest, lies vor dem Update die [Hinweise zum Umstieg](#umstieg-von-npm-040).
+**Installation** · Für Version **1.3.0** gib in n8n unter **Einstellungen → Community Nodes** den Paketnamen [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) ein. Das GitHub-Repository heißt `n8n-nodes-imap-ai`. Wenn du bereits Version 0.4.0 verwendest, lies vor dem Update die [Hinweise zum Umstieg](#umstieg-von-npm-040).
 
 ## Einstieg
 
@@ -154,9 +154,9 @@ Alle Vorlagen sind inaktiv. Der Dokumentenupload ist zusätzlich deaktiviert. Ro
 
 ## Kalenderfreigabe einrichten
 
-Die [Vorlage](examples/calendar.json) verbindet **n8n-nodes-imap-agent 1.2.0** mit [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0). Die Vorlage enthält keine Zugangsdaten.
+Die [Vorlage](examples/calendar.json) verbindet **n8n-nodes-imap-agent 1.3.0** mit [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0). Die Vorlage enthält keine Zugangsdaten.
 
-1. Installiere `n8n-nodes-imap-agent@1.2.0` und `n8n-nodes-caldav-pro@4.2.0` in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
+1. Installiere `n8n-nodes-imap-agent@1.3.0` und `n8n-nodes-caldav-pro@4.2.0` in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
 2. Importiere die Vorlage und wähle für den Trigger und **Prepare Calendar Sync** ein IMAP-Konto mit Leserechten. Beginne mit einem Testordner. Der Trigger beachtet nur Nachrichten, die nach der Aktivierung eintreffen.
 3. Verwende in **Preview Invitation** und **Apply Approved Change** dieselben CalDAV-Zugangsdaten und denselben beschreibbaren Zielkalender. Kontrolliere die Zeitzone des Workflows. Für einen Test ohne Schreibzugriff aktiviere **Dry Run** in **Apply Approved Change** und deaktiviere die Option erst nach der Prüfung.
 4. Hinterlege in **Request Approval** deine SMTP-Zugangsdaten und ersetze beide Adressen mit der Endung `.invalid` durch feste eigene Adressen. Nur die vorgesehene Person sollte das Freigabepostfach lesen. Für die Antwort muss sie die n8n-Webhook-Adresse erreichen können.

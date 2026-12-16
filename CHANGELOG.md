@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 — 2026-12-16
 
 - **Include Sender Check** returns the SPF, DKIM and DMARC results of the receiving mail server as `senderCheck`. Forged results further down in the headers are ignored, and **Sender Check Server** limits the check to one server.
 - **Include Unsubscribe Link** returns the link and address of the List-Unsubscribe header as `unsubscribe`. The node never opens them.
