@@ -4,7 +4,7 @@
 
 Search a mailbox, pass selected attachments to another node, or let an AI assistant read a short message preview. This self-hosted n8n package contains **IMAP (AI)** with 35 operations and **IMAP AI Trigger** with six event types.
 
-**Installation** · For version **1.3.0**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
+**Installation** · For version **1.3.1**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
 
 ## Start with a read-only workflow
 
@@ -162,7 +162,7 @@ The example workflows are inactive. Document upload is also disabled. The red cr
 
 ## Calendar approval workflow
 
-Install `n8n-nodes-imap-agent@1.3.0` and [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0) in the same self-hosted n8n test instance and restart n8n.
+Install `n8n-nodes-imap-agent@1.3.1` and [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0) in the same self-hosted n8n test instance and restart n8n.
 
 1. Import [calendar.json](examples/calendar.json). Choose read-only IMAP credentials on the trigger and calendar reader. Use a test folder and a message arriving after activation.
 2. Select the same writable target calendar and credentials on both CalDAV nodes. Enable **Dry Run** on **Apply Approved Change** to rehearse with no writes, then disable it when ready. Set the workflow time zone for all-day and floating dates.

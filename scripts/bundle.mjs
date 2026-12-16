@@ -1,6 +1,6 @@
 // Replace the compiled vendor module with a bundle of all third-party libraries and write their licenses.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { build } from 'esbuild';
 
@@ -38,22 +38,37 @@ for (const input of Object.keys(metafile.inputs)) {
 }
 // An already bundled file would pass as input but list no libraries.
 assert.ok(packages.size, 'Compile nodes/Imap/vendor.ts before bundling');
-const allowed = ['MIT', 'MIT-0', 'ISC', 'BSD-2-Clause', 'BSD-3-Clause', 'MPL-2.0'];
+// Every license we accept, with a sentence that only its text contains.
+const allowed = {
+	MIT: /Permission is hereby granted, free of charge/,
+	'MIT-0': /Permission is hereby granted, free of charge/,
+	ISC: /Permission to use, copy, modify, and\/or distribute this software/,
+	'BSD-2-Clause': /Redistribution and use in source and binary forms/,
+	'BSD-3-Clause': /Redistribution and use in source and binary forms.* endorse or promote/,
+	'MPL-2.0': /Mozilla Public License Version 2\.0/,
+};
+/** Some packages ship one file per license, such as LICENSE.MIT and LICENSE.EUPL-1.2. */
+function licenseText(folder, chosen) {
+	const files = readdirSync(folder).filter((f) => /^licen[sc]e/i.test(f));
+	const own = files.find((f) => f.toLowerCase().endsWith('.' + chosen.toLowerCase())) ?? files[0];
+	return own && readFileSync(folder + '/' + own, 'utf8').trim();
+}
 const sections = [...packages.values()]
 	.sort((a, b) => (a.name + a.version < b.name + b.version ? -1 : 1))
 	.map(({ name, version, license, repository, folder }) => {
 		// Of a choice of licenses, the first one applies.
 		const chosen = license.replace(/^\((.+?) OR .*\)$/, '$1');
-		assert.ok(allowed.includes(chosen), name + ' has an unexpected license: ' + license);
-		const text = readdirSync(folder).find((f) => /^licen[sc]e/i.test(f));
-		assert.ok(text && existsSync(folder + '/' + text), name + ' has no license text');
+		assert.ok(allowed[chosen], name + ' has an unexpected license: ' + license);
+		const text = licenseText(folder, chosen);
+		assert.ok(text, name + ' has no license text');
+		assert.match(text.replace(/\s+/g, ' '), allowed[chosen], `${name}: not the text of ${chosen}`);
 		const url = typeof repository === 'string' ? repository : repository?.url;
 		return [
 			`${name} ${version}`,
 			`License: ${chosen}`,
 			`Source: https://www.npmjs.com/package/${name}/v/${version}${url ? ' and ' + url : ''}`,
 			'',
-			readFileSync(folder + '/' + text, 'utf8').trim(),
+			text,
 		].join('\n');
 	});
 writeFileSync(

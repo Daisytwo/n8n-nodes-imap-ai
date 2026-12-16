@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1 — 2026-12-16
+
+- Correct `THIRD_PARTY_LICENSES.txt`: both `@zone-eu/mailsplit` entries showed the text of the EUPL, although the package uses the library under the MIT License.
+- The build now stops if a license text does not match the stated license.
+- Nodes, options and output stay the same.
+
 ## 1.3.0 — 2026-12-16
 
 - **Include Sender Check** returns the SPF, DKIM and DMARC results of the receiving mail server as `senderCheck`. Forged results further down in the headers are ignored, and **Sender Check Server** limits the check to one server.
