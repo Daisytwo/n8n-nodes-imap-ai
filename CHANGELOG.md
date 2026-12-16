@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-16
 
 - **Save Reply Draft** answers a message in its conversation, with the right recipients, subject and reply headers. It can reply to all and quotes the original text. It sends nothing and leaves the original unchanged.
 - **Save Draft** and **Save Reply Draft** accept From, Cc, Bcc, attachments from binary fields and an HTML body under **Options**.
