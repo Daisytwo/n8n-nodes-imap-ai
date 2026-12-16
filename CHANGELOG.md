@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1 — 2026-12-16
+
+- Fix the update from 1.0.x in a running n8n, which stopped with "The specified package could not be loaded". Version 1.1.0 declared `html-to-text` as a direct dependency. That moved its files, and a running n8n kept looking for them in the old folder. The package now uses the copy that belongs to Mailparser.
+
 ## 1.1.0 — 2026-12-16
 
 - Version 2 triggers can return text, HTML, recipients and headers of new messages with **Include Body** and **Include Headers**. Oversized messages arrive as metadata, and a message that fails to load five times no longer holds back later ones.

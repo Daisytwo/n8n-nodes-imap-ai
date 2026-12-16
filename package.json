@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-imap-agent",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "n8n community node for IMAP mailbox access with first-class AI Agent (usableAsTool) support. Read, search, move, flag and download emails from any IMAP server via imapflow + mailparser.",
   "keywords": [
     "n8n-community-node-package",
@@ -62,7 +62,6 @@
     ]
   },
   "dependencies": {
-    "html-to-text": "^10.0.1",
     "ical.js": "^2.2.1",
     "imapflow": "^1.7.8",
     "mailparser": "^3.15.5",

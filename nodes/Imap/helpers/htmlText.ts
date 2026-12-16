@@ -1,5 +1,12 @@
-import { htmlToText, type FormatCallback, type HtmlToTextOptions } from 'html-to-text';
+import { createRequire } from 'node:module';
+import type { FormatCallback, HtmlToTextOptions } from 'html-to-text';
 import { simpleParser } from 'mailparser';
+
+// Use Mailparser's own copy. Declaring html-to-text as a dependency moves that copy to another
+// folder. n8n updates packages without a restart, and Node then still looks in the old folder.
+const { htmlToText } = createRequire(require.resolve('mailparser'))(
+	'html-to-text',
+) as typeof import('html-to-text');
 
 export type TextLinks = 'all' | 'links' | 'none';
 

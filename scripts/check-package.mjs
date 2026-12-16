@@ -7,6 +7,10 @@ const pkg = require('../package.json');
 const lock = require('../package-lock.json');
 const packageName = 'n8n-nodes-imap-agent';
 assert.equal(pkg.name, packageName);
+assert.ok(
+	!pkg.dependencies['html-to-text'],
+	'Use the copy of Mailparser. A direct dependency breaks updates in a running n8n',
+);
 assert.equal(lock.name, packageName);
 assert.equal(lock.packages[''].name, packageName);
 assert.equal(lock.packages[''].version, pkg.version);
