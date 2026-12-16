@@ -104,6 +104,23 @@ const includeHeaders = toggle(
 	'Include Headers',
 	'return message headers, even without the body',
 );
+const headerInfo = [
+	toggle(
+		'includeSenderCheck',
+		'Include Sender Check',
+		'return the SPF, DKIM and DMARC results of the receiving mail server',
+	),
+	field('senderCheckServer', 'Sender Check Server', {
+		placeholder: 'mx.example.org',
+		description:
+			'Only use results of this mail server. Leave empty to use the topmost results, whose server is returned in senderCheck.server.',
+	}),
+	toggle(
+		'includeUnsubscribe',
+		'Include Unsubscribe Link',
+		'return the unsubscribe link and address of a newsletter. They are never opened.',
+	),
+];
 const readOptions = [
 	field('format', 'Output Format', {
 		type: 'options',
@@ -117,6 +134,7 @@ const readOptions = [
 		],
 	}),
 	includeHeaders,
+	...headerInfo,
 	textLinks,
 	toggle('stripHtml', 'Remove HTML', 'omit the HTML version'),
 	toggle('stripSignature', 'Remove Signature', 'cut the text at a standard signature separator'),
@@ -284,6 +302,14 @@ export const properties: INodeProperties[] = [
 		displayOptions: show(['email'], ['bulkMove', 'bulkMarkRead']),
 	}),
 	lookup('targetFolder', 'Target Folder', '', ['email'], ['move', 'copy', 'bulkMove']),
+	{
+		...toggle(
+			'createFolder',
+			'Create Missing Folder',
+			'create the target folder if it does not exist. Use an expression to name a new folder. Requires Full Access.',
+		),
+		displayOptions: show(['email'], ['move', 'copy', 'bulkMove']),
+	},
 	lookup('targetFolder', 'Restore Folder', 'INBOX', ['email'], ['restore']),
 	lookup(
 		'targetFolder',
@@ -482,6 +508,7 @@ export const triggerV2Options = forVersion(2, [
 			'return text, HTML, recipients and date of each new message',
 		),
 		includeHeaders,
+		...headerInfo,
 		textLinks,
 		toggle(
 			'separateExecutions',

@@ -1,10 +1,11 @@
 import { buffer } from 'node:stream/consumers';
 import type { ImapFlow } from 'imapflow';
 import type { IDataObject, INodeExecutionData, ITriggerFunctions } from 'n8n-workflow';
-import { integer, jsonSafe } from './policy';
+import { chunks, integer, jsonSafe } from './policy';
 import { Budget, DownloadLimitError } from './parts';
 import { parseRawEmail } from './parser';
 import type { TextLinks } from './htmlText';
+import { headerInfo, wantsHeaderInfo, type HeaderOptions } from './headerInfo';
 
 type ContentOptions = NonNullable<Parameters<typeof parseRawEmail>[3]>;
 
@@ -41,13 +42,31 @@ export async function withContent(
 	};
 }
 
-export type TriggerOptions = {
+export type TriggerOptions = HeaderOptions & {
 	includeBody?: boolean;
 	includeHeaders?: boolean;
 	textLinks?: TextLinks;
 	separateExecutions?: boolean;
 };
 const attempts = 5;
+
+/** Fetch only the headers, so the fields are also there for messages above the size limit. */
+async function addHeaderInfo(client: ImapFlow, rows: INodeExecutionData[], options: HeaderOptions) {
+	if (!wantsHeaderInfo(options)) return;
+	const added = rows.filter((row) => row.json.event === 'new');
+	for (const group of chunks(added)) {
+		const headers = new Map<number, Buffer | undefined>();
+		// A message that cannot be read must not stop the others.
+		const uids = group
+			.filter((row) => row.json.skipReason !== 'unreadable')
+			.map((row) => Number(row.json.uid));
+		if (uids.length)
+			for await (const m of client.fetch(uids, { uid: true, headers: true }, { uid: true }))
+				headers.set(m.uid, m.headers);
+		for (const row of group)
+			Object.assign(row.json, await headerInfo(headers.get(Number(row.json.uid)), options));
+	}
+}
 
 /** Read the messages of a version 2 trigger. `failed` counts failed reads per UID across retries. */
 export async function rowsV2(
@@ -88,5 +107,6 @@ export async function rowsV2(
 		if (item.attachments) row.json.attachments = item.attachments;
 		rows.push(row);
 	}
+	await addHeaderInfo(client, rows, options);
 	return rows;
 }

@@ -194,6 +194,85 @@ it('uses MOVE when supported and marks copies with no mapping unconfirmed', asyn
 	const [copy] = await invoke('email', 'copy', { ...writer(), messageCopy: async () => ({}) });
 	expect(copy.json).toMatchObject({ copied: null, status: 'unconfirmed' });
 });
+it('creates a missing target folder only on request and with Full Access', async () => {
+	const boxes = (...paths: string[]) => paths.map((path) => ({ path, flags: new Set() }));
+	const client = (...paths: string[]) => ({
+		...writer(),
+		capabilities: new Set(['MOVE']),
+		list: vi.fn(async () => boxes('INBOX', ...paths)),
+		mailboxCreate: vi.fn(async (path: string) => ({ path, created: true })),
+	});
+	const on = { createFolder: true, uids: '7' };
+	for (const op of ['move', 'bulkMove', 'copy']) {
+		const c = client();
+		const [row] = await invoke('email', op, c, on);
+		expect(row.json).toMatchObject({ target: 'Archive', folderCreated: true });
+		expect(c.mailboxCreate).toHaveBeenCalledWith('Archive');
+	}
+	const there = client('Archive');
+	expect((await invoke('email', 'move', there, on))[0].json.folderCreated).toBe(false);
+	expect(there.mailboxCreate).not.toHaveBeenCalled();
+	const off = client();
+	expect((await invoke('email', 'move', off))[0].json).not.toHaveProperty('folderCreated');
+	expect(off.mailboxCreate).not.toHaveBeenCalled();
+
+	const assistant = client();
+	await expect(invoke('email', 'move', assistant, on, 2, { profile: 'assistant' })).rejects.toThrow(
+		'Full Access',
+	);
+	expect(assistant.messageMove).not.toHaveBeenCalled();
+	const known = client('Archive');
+	await invoke('email', 'move', known, on, 2, { profile: 'assistant' });
+	expect(known.messageMove).toHaveBeenCalledOnce();
+	const restricted = client();
+	await expect(
+		invoke('email', 'move', restricted, on, 2, { allowedFolders: 'INBOX' }),
+	).rejects.toThrow('permitted');
+	expect(restricted.mailboxCreate).not.toHaveBeenCalled();
+});
+it('leaves no empty folder behind and accepts one created by a parallel run', async () => {
+	const base = {
+		...writer(),
+		capabilities: new Set(['MOVE']),
+		mailboxCreate: vi.fn(async (): Promise<object> => ({ created: true })),
+	};
+	const on = { createFolder: true };
+	await expect(
+		invoke('email', 'move', { ...base, list: async () => [], search: async () => [] }, on),
+	).rejects.toThrow('do not exist');
+	await expect(
+		invoke('email', 'move', { ...base, list: async () => [], capabilities: new Set() }, on),
+	).rejects.toThrow('UIDPLUS');
+	expect(base.mailboxCreate).not.toHaveBeenCalled();
+
+	let created = false;
+	const parallel = {
+		...base,
+		search: writer().search,
+		list: async () => (created ? [{ path: 'Archive' }] : []),
+		mailboxCreate: async () => {
+			created = true;
+			throw new Error('Mailbox already exists');
+		},
+	};
+	expect((await invoke('email', 'move', parallel, on))[0].json.folderCreated).toBe(false);
+	const refused = {
+		...base,
+		search: writer().search,
+		list: async () => [{ path: 'Archive', flags: new Set(['\\Noselect']) }],
+		mailboxCreate: async () => {
+			throw new Error('Permission denied');
+		},
+	};
+	await expect(invoke('email', 'move', refused, on)).rejects.toThrow('Permission denied');
+	const namespace = {
+		...base,
+		search: writer().search,
+		namespace: { prefix: 'INBOX.' },
+		list: async () => [{ path: 'INBOX.Archive' }],
+	};
+	expect((await invoke('email', 'move', namespace, on))[0].json.folderCreated).toBe(false);
+});
 it('refuses transfers to disallowed targets and detects missing source UIDs', async () => {
 	const c = { ...writer(), list: async () => [{ specialUse: '\\Trash', path: 'Archive' }] };
 	await expect(invoke('email', 'move', c, {}, 2, { profile: 'assistant' })).rejects.toThrow(
