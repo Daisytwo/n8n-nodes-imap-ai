@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.2 — 2026-12-16
 
 - Bundle all third-party libraries into the package. It no longer installs dependencies of its own, so updating in a running n8n no longer fails with "The specified package could not be loaded" when a library moves to another folder. Version 1.1.1 still had this problem when updating from 0.4.0.
 - List the bundled libraries and their licenses in `THIRD_PARTY_LICENSES.txt`.
