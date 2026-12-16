@@ -1,6 +1,6 @@
 import type { IExecuteFunctions, IDataObject, INodeExecutionData } from 'n8n-workflow';
 import type { ImapFlow, FetchMessageObject, SearchObject } from 'imapflow';
-import { simpleParser } from 'mailparser';
+import { simpleParser } from '../../vendor';
 import { buildSearchQuery, type Filters } from '../../helpers/search';
 import { buffer } from 'node:stream/consumers';
 import { Budget, parts, matching, previewPart } from '../../helpers/parts';

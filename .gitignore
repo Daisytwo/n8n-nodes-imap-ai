@@ -9,3 +9,4 @@ coverage/
 .vscode/
 greenmail.jar
 *.tgz
+THIRD_PARTY_LICENSES.txt

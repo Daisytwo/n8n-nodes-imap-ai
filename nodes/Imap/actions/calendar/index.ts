@@ -1,5 +1,5 @@
 import { invitations } from './sync';
-import ICAL from 'ical.js';
+import { ICAL } from '../../vendor';
 import type { ImapFlow } from 'imapflow';
 import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
 import { parts, Budget } from '../../helpers/parts';
