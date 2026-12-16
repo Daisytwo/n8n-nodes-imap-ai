@@ -4,7 +4,7 @@
 
 Search a mailbox, pass selected attachments to another node, or let an AI assistant read a short message preview. This self-hosted n8n package contains **IMAP (AI)** with 35 operations and **IMAP AI Trigger** with six event types.
 
-**Installation** · For version **1.2.0**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
+**Installation** · For version **1.3.0**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
 
 ## Start with a read-only workflow
 
@@ -87,9 +87,29 @@ Quote and signature removal are heuristics. Text cleanup drops the original HTML
 
 [See a compact result](docs/compact.png)
 
+### Sender check and unsubscribe link
+
+Both are available under **Options** of the read operations and of the version 2 trigger. They only need the headers, so the trigger also returns them for messages above the size limit.
+
+**Include Sender Check** adds `senderCheck` with the results your mail server noted when it received the message:
+
+```json
+{ "server": "mx.example.org", "spf": "pass", "dkim": "pass", "dmarc": "pass" }
+```
+
+- `dmarc` tells whether the visible sender domain is genuine. SPF or DKIM alone can pass for a different domain.
+- A missing result is `null`. Treat it as unknown, not as passed. A pass confirms the domain, not good intentions.
+- Senders can add forged results. The node only uses the topmost ones, plus results of the same server up to the next Received header. If your own server adds none, a forged result can still be the topmost. Compare `server` with your provider's server, or enter it under **Sender Check Server** to ignore all others.
+
+**Include Unsubscribe Link** adds `unsubscribe` with `url`, `mailto` and `oneClick`, or `null` if the message has no List-Unsubscribe header. `oneClick` means that the sender accepts a POST request with `List-Unsubscribe=One-Click` at `url`. The node never opens the address. Unsubscribing tells the sender that your address is in use, so only do it for senders you know.
+
 ### Writes and retries
 
-Use comma-separated UIDs from one folder for bulk operations. Include Expected UIDVALIDITY for messages selected earlier. Leave the special folder blank for server discovery or pick an explicit destination. Restore defaults to INBOX. Save Draft and Save Reply Draft use APPEND with the Draft flag. They send no email.
+Use comma-separated UIDs from one folder for bulk operations. Include Expected UIDVALIDITY for messages selected earlier. Leave the special folder blank for server discovery or pick an explicit destination. Restore defaults to INBOX.
+
+**Create Missing Folder** on Move, Bulk Move and Copy creates the target folder if it does not exist. Use an expression in **Target Folder** for a new name. Creating a folder requires Full Access, and **Allowed Folders** still applies. With an Assistant credential the option works for existing folders only. The output contains `folderCreated`. Executions that run in parallel can use the same new folder.
+
+Save Draft and Save Reply Draft use APPEND with the Draft flag. They send no email.
 
 The node checks UID existence before writes and reads back flags after changes. Permanent deletion requires UIDPLUS. A server without MOVE must support UIDPLUS and confirm the copy before the source is removed. Copy can return `status: "unconfirmed"` without a UID mapping. Check the destination before retrying. Multi-step operations may partially succeed. A removal confirms absence from the selected folder, not erasure across a provider's store.
 
@@ -116,6 +136,7 @@ The original message stays unchanged and is not marked as answered, because noth
 | --- | --- |
 | Include Body | Adds text, HTML, recipients and date to each new message. Reading does not mark it as read. |
 | Include Headers | Adds all message headers, also without the body |
+| Include Sender Check, Include Unsubscribe Link | See [sender check and unsubscribe link](#sender-check-and-unsubscribe-link) |
 | Links in HTML Text | See [output formats](#search-and-read) |
 | One Execution per Item | Starts a separate execution for every message or change. Without it, messages that arrive together share one execution. |
 
@@ -141,7 +162,7 @@ The example workflows are inactive. Document upload is also disabled. The red cr
 
 ## Calendar approval workflow
 
-Install `n8n-nodes-imap-agent@1.2.0` and [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0) in the same self-hosted n8n test instance and restart n8n.
+Install `n8n-nodes-imap-agent@1.3.0` and [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0) in the same self-hosted n8n test instance and restart n8n.
 
 1. Import [calendar.json](examples/calendar.json). Choose read-only IMAP credentials on the trigger and calendar reader. Use a test folder and a message arriving after activation.
 2. Select the same writable target calendar and credentials on both CalDAV nodes. Enable **Dry Run** on **Apply Approved Change** to rehearse with no writes, then disable it when ready. Set the workflow time zone for all-day and floating dates.

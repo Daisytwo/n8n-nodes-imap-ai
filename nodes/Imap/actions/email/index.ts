@@ -12,12 +12,13 @@ import {
 	chunks,
 	type Policy,
 } from '../../helpers/policy';
+import { headerInfo, wantsHeaderInfo, type HeaderOptions } from '../../helpers/headerInfo';
 import { parseRawEmail } from '../../helpers/parser';
 import type { TextLinks } from '../../helpers/htmlText';
 import { previewText } from '../../helpers/preview';
 import { setFlags } from './write';
 
-export interface ReadOptions {
+export interface ReadOptions extends HeaderOptions {
 	limit?: number;
 	offset?: number;
 	newestFirst?: boolean;
@@ -182,10 +183,11 @@ async function render(
 		flags: Array.from(m.flags || []),
 		attachments: parts(m.bodyStructure),
 	};
+	const info = await headerInfo(m.source ?? m.headers, o);
 	if (o.format === 'raw') {
 		if (!m.source) throw new Error('Raw message unavailable');
 		return {
-			json: jsonSafe(meta),
+			json: jsonSafe({ ...meta, ...info }),
 			binary: {
 				data: await ctx.helpers.prepareBinaryData(m.source, h.uid + '.eml', 'message/rfc822'),
 			},
@@ -227,7 +229,7 @@ async function render(
 			preview: cleanText(preview, o),
 		});
 	}
-	return { json: jsonSafe(json), ...(binary ? { binary } : {}) };
+	return { json: jsonSafe({ ...json, ...info }), ...(binary ? { binary } : {}) };
 }
 export async function read(
 	ctx: IExecuteFunctions,
@@ -304,7 +306,7 @@ export async function read(
 					size: true,
 					bodyStructure: true,
 					source: body,
-					headers: !body && o.format !== 'compact' && !!o.includeHeaders,
+					headers: !body && ((o.format !== 'compact' && !!o.includeHeaders) || wantsHeaderInfo(o)),
 				},
 				{ uid: true },
 			))

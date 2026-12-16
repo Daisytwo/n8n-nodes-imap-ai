@@ -28,6 +28,28 @@ async function resolveTarget(client: ImapFlow, p: Policy, manual: string, specia
 	if (!target) throw new Error('No matching special-use folder. Choose a destination explicitly.');
 	return checkFolder(p, target.path);
 }
+/** Returns whether the folder had to be created. Parallel runs may create the same one. */
+async function ensureFolder(client: ImapFlow, p: Policy, path: string) {
+	// Servers with a namespace list "INBOX.Shop" for a folder that can be addressed as "Shop".
+	const prefix = (client as unknown as { namespace?: { prefix?: string } }).namespace?.prefix ?? '';
+	const usable = async () =>
+		(await client.list()).some(
+			(box) =>
+				[path, prefix + path].includes(box.path) &&
+				!['\\Noselect', '\\NonExistent'].some((x) => box.flags?.has(x)),
+		);
+	if (await usable()) return false;
+	if (p.profile !== 'full')
+		throw new Error('The target folder does not exist. Creating it requires Full Access.');
+	try {
+		const result = await client.mailboxCreate(path);
+		if (!result) throw new Error('Folder creation not confirmed');
+		return result.created;
+	} catch (error) {
+		if (await usable()) return false;
+		throw error;
+	}
+}
 export async function existing(client: ImapFlow, list: number[]) {
 	const found = await client.search({ uid: list.join(',') }, byUid);
 	if (!found) throw new Error('Could not verify message UIDs');
@@ -121,6 +143,11 @@ export async function write(
 	const fallback = !copy && !client.capabilities.has('MOVE');
 	if (fallback && !client.capabilities.has('UIDPLUS'))
 		throw new Error('Safe move requires MOVE or UIDPLUS');
+	// Create the folder last, so a wrong UID or an unsupported server leaves no empty one behind.
+	const create =
+		['move', 'bulkMove', 'copy'].includes(op) &&
+		ctx.getNodeParameter('createFolder', i, false) === true;
+	const folderCreated = create ? await ensureFolder(client, p, target) : undefined;
 	const result =
 		copy || fallback
 			? await client.messageCopy(list, target, byUid)
@@ -137,6 +164,7 @@ export async function write(
 	return jsonSafe({
 		...identity,
 		target,
+		folderCreated,
 		result,
 		status: verified ? 'confirmed' : 'unconfirmed',
 		...(copy ? { copied: mapped ? true : null } : { moved: true }),

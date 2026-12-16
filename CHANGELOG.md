@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 — 2026-12-16
+
+- **Include Sender Check** returns the SPF, DKIM and DMARC results of the receiving mail server as `senderCheck`. Forged results further down in the headers are ignored, and **Sender Check Server** limits the check to one server.
+- **Include Unsubscribe Link** returns the link and address of the List-Unsubscribe header as `unsubscribe`. The node never opens them.
+- Both options are available for all read operations and for version 2 triggers, also for messages above the size limit.
+- **Create Missing Folder** on Move, Bulk Move and Copy creates the target folder first. It requires Full Access and is safe for parallel executions.
+- All options are off by default. Existing nodes and triggers keep their output.
+
 ## 1.2.0 — 2026-12-16
 
 - **Save Reply Draft** answers a message in its conversation, with the right recipients, subject and reply headers. It can reply to all and quotes the original text. It sends nothing and leaves the original unchanged.

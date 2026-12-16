@@ -55,6 +55,9 @@ vi.mock('imapflow', async () => {
 								}
 							: undefined,
 						bodyStructure: query.bodyStructure ? mail.structure : undefined,
+						headers: query.headers
+							? Buffer.from(mail.raw.split('\r\n\r\n')[0] + '\r\n\r\n')
+							: undefined,
 					};
 				}
 			}
@@ -265,6 +268,58 @@ describe('one execution per item', () => {
 			await t.stop();
 		},
 	);
+});
+
+describe('sender check and unsubscribe link', () => {
+	const check = { server: 'mx.example', spf: null, dkim: null, dmarc: 'pass' };
+	const news = (n: number) =>
+		'List-Unsubscribe: <https://news.example/u>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n' +
+		raw(n);
+	it('adds the fields from the headers without downloading the message', async () => {
+		arrive(2);
+		arrive(3, { raw: news(3) });
+		const t = await start(
+			{ options: { includeSenderCheck: true, includeUnsubscribe: true } },
+			after(1),
+		);
+		const [a, b] = t.json().sort((x: any, y: any) => x.uid - y.uid);
+		expect(a).toMatchObject({ subject: 'Mail 2', senderCheck: check, unsubscribe: null });
+		expect(b.unsubscribe).toEqual({
+			url: 'https://news.example/u',
+			mailto: null,
+			oneClick: true,
+		});
+		expect(a).not.toHaveProperty('headers');
+		expect(server.downloads).toEqual([]);
+		await t.stop();
+	});
+	it('also covers messages above the size limit and works with the body', async () => {
+		arrive(2, { size: 2 * 1024 * 1024 });
+		arrive(3);
+		const t = await start(
+			{ options: { includeBody: true, includeSenderCheck: true, separateExecutions: true } },
+			after(1),
+		);
+		expect(t.executions()).toEqual([[2], [3]]);
+		expect(t.json()[0]).toMatchObject({ contentSkipped: true, senderCheck: check });
+		expect(t.json()[1]).toMatchObject({ textPlain: 'Text 3', senderCheck: check });
+		expect(t.json()[1]).not.toHaveProperty('unsubscribe');
+		await t.stop();
+	});
+	it('leaves flag changes and removals alone', async () => {
+		arrive(2, { seen: true });
+		arrive(3);
+		const t = await start(
+			{ event: 'changed', options: { includeSenderCheck: true } },
+			{ '[null,"INBOX","changed"]': { validity: '7', last: 2, flags: { 1: [], 2: [] } } },
+		);
+		expect(t.json().map((j: any) => [j.uid, j.event, 'senderCheck' in j])).toEqual([
+			[2, 'flags', false],
+			[3, 'new', true],
+			[1, 'deleted', false],
+		]);
+		await t.stop();
+	});
 });
 
 describe('filters for new messages', () => {

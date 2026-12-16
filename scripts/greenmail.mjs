@@ -278,6 +278,44 @@ try {
 	assert.equal(reply.json.bcc[0].address, 'hidden@example.org');
 	assert.match(reply.json.textPlain, /^Grüße\n\n2027-01-01 \d\d:00, demo@localhost:\n> Hello/);
 	console.log('Reply draft passed');
+
+	const newsletter = (
+		await one('append', {
+			rawMessage:
+				'Authentication-Results: mx.example; dkim=pass;\r\n\tdmarc=fail (x; dmarc=pass)\r\n' +
+				'Received: from a by mx.example\r\nAuthentication-Results: mx.example; spf=pass\r\n' +
+				'List-Unsubscribe: <mailto:u@news.example>,\r\n <https://news.example/u>\r\n' +
+				email('Newsletter'),
+		})
+	).json.uid;
+	const newsletterUid =
+		newsletter ?? (await one('search', { searchFilters: { subject: 'Newsletter' } })).json.uid;
+	const info = { includeSenderCheck: true, includeUnsubscribe: true };
+	for (const format of ['standard', 'compact', 'metadata']) {
+		const { json } = await one('search', {
+			searchFilters: { subject: 'Newsletter' },
+			options: { format, ...info },
+		});
+		assert.deepEqual(json.senderCheck, {
+			server: 'mx.example',
+			spf: null,
+			dkim: 'pass',
+			dmarc: 'fail',
+		});
+		assert.deepEqual(json.unsubscribe, {
+			url: 'https://news.example/u',
+			mailto: 'mailto:u@news.example',
+			oneClick: false,
+		});
+	}
+	const filed = await one('move', {
+		uid: newsletterUid,
+		targetFolder: 'Newsletter neu',
+		createFolder: true,
+	});
+	assert.equal(filed.json.folderCreated, true);
+	assert.equal((await one('count', { mailbox: 'Newsletter neu' })).json.count, 1);
+	console.log('Sender check, unsubscribe link and folder creation passed');
 	const copied = await one('copy', { uid: first, targetFolder: 'Archive' });
 	assert.equal(copied.json.copied, true);
 	const moved = await one('trash', { uid: second, targetFolder: 'Trash' });

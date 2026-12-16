@@ -4,7 +4,7 @@
 
 Das Paket enthält **IMAP (AI)** mit 35 Operationen und den **IMAP AI Trigger** mit sechs Ereignissen. Du kannst damit Postfächer durchsuchen, ausgewählte Dateien verarbeiten und Termine aus Einladungen lesen.
 
-**Installation** · Für Version **1.2.0** gib in n8n unter **Einstellungen → Community Nodes** den Paketnamen [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) ein. Das GitHub-Repository heißt `n8n-nodes-imap-ai`. Wenn du bereits Version 0.4.0 verwendest, lies vor dem Update die [Hinweise zum Umstieg](#umstieg-von-npm-040).
+**Installation** · Für Version **1.3.0** gib in n8n unter **Einstellungen → Community Nodes** den Paketnamen [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) ein. Das GitHub-Repository heißt `n8n-nodes-imap-ai`. Wenn du bereits Version 0.4.0 verwendest, lies vor dem Update die [Hinweise zum Umstieg](#umstieg-von-npm-040).
 
 ## Einstieg
 
@@ -77,9 +77,29 @@ Die Felder werden mit UND verknüpft. Für **OR Criteria** verwende zum Beispiel
 
 Textbereinigung entfernt bei Bedarf Zitatzeilen und übliche Signaturtrenner. Die Erkennung ist heuristisch. Die bereinigte Ausgabe lässt das ursprüngliche HTML weg. **Download Attachments** lädt die ausgewählten MIME-Teile als Datenstrom in `attachment_0`, `attachment_1` und weitere Felder. Benannte Inline-Dateien und Kalenderteile zählen mit. Bei Überschreitung der Obergrenze schlägt das Eingabe-Item fehl.
 
+### Absenderprüfung und Abmeldelink
+
+Beides findest du unter **Options** der Leseoperationen und des Triggers ab Node-Version 2. Dafür genügen die Kopfzeilen. Der Trigger liefert die Felder deshalb auch bei Nachrichten über dem Größenlimit.
+
+**Include Sender Check** ergänzt `senderCheck` mit den Ergebnissen, die dein Mailserver beim Empfang notiert hat:
+
+```json
+{ "server": "mx.example.org", "spf": "pass", "dkim": "pass", "dmarc": "pass" }
+```
+
+- `dmarc` sagt, ob die sichtbare Absenderdomain echt ist. SPF oder DKIM allein können auch für eine andere Domain bestehen.
+- Fehlt ein Ergebnis, steht dort `null`. Das heißt unbekannt, nicht bestanden. Ein `pass` bestätigt die Domain, nicht die guten Absichten des Absenders.
+- Absender können gefälschte Ergebnisse mitschicken. Die Node verwendet nur die obersten und weitere desselben Servers bis zur nächsten Received-Zeile. Trägt dein eigener Server nichts ein, kann trotzdem ein gefälschtes Ergebnis oben stehen. Vergleiche `server` mit dem Server deines Anbieters oder trage ihn unter **Sender Check Server** ein, dann zählen nur seine Ergebnisse.
+
+**Include Unsubscribe Link** ergänzt `unsubscribe` mit `url`, `mailto` und `oneClick`. Ohne List-Unsubscribe-Kopfzeile steht dort `null`. `oneClick` bedeutet, dass der Absender unter `url` eine POST-Anfrage mit `List-Unsubscribe=One-Click` annimmt. Die Node ruft die Adresse nie auf. Eine Abmeldung verrät dem Absender, dass deine Adresse benutzt wird. Melde dich deshalb nur bei Absendern ab, die du kennst.
+
 ### Änderungen im Postfach
 
-Bei Sammelaktionen gibst du UIDs eines Ordners durch Kommas getrennt ein. **Expected UIDVALIDITY** schützt vor veralteten Zuordnungen. Archiv, Entwürfe und Papierkorb können bei entsprechender Serverunterstützung automatisch erkannt werden. Alternativ wählst du den Zielordner aus. **Restore** verwendet standardmäßig INBOX. **Save Draft** und **Save Reply Draft** versenden keine E-Mail.
+Bei Sammelaktionen gibst du UIDs eines Ordners durch Kommas getrennt ein. **Expected UIDVALIDITY** schützt vor veralteten Zuordnungen. Archiv, Entwürfe und Papierkorb können bei entsprechender Serverunterstützung automatisch erkannt werden. Alternativ wählst du den Zielordner aus. **Restore** verwendet standardmäßig INBOX.
+
+**Create Missing Folder** bei Move, Bulk Move und Copy legt den Zielordner an, wenn er fehlt. Einen neuen Namen gibst du unter **Target Folder** als Ausdruck an. Zum Anlegen ist Full Access nötig, und **Allowed Folders** gilt weiterhin. Mit dem Profil Assistant funktioniert die Option nur für vorhandene Ordner. In der Ausgabe steht `folderCreated`. Gleichzeitige Läufe können denselben neuen Ordner verwenden.
+
+**Save Draft** und **Save Reply Draft** versenden keine E-Mail.
 
 Endgültiges Löschen von Nachrichten erfordert UIDPLUS. Beim Verschieben ohne MOVE prüft die Node die Kopierbestätigung vor dem Entfernen der Quelle. Bei einer Kopie ohne UID-Zuordnung meldet sie `unconfirmed`. Prüfe bei einem Fehler beide Ordner vor einem erneuten Versuch. Eine erfolgreiche Entfernung bezieht sich auf den ausgewählten Ordner.
 
@@ -108,6 +128,7 @@ Der Trigger gibt UID und Ordner aus. Den Inhalt holst du mit Get oder Download, 
 | --- | --- |
 | Include Body | Ergänzt Text, HTML, Empfänger und Datum jeder neuen Nachricht. Sie gilt dadurch nicht als gelesen. |
 | Include Headers | Ergänzt alle Kopfzeilen, auch ohne Nachrichtentext |
+| Include Sender Check, Include Unsubscribe Link | Siehe [Absenderprüfung und Abmeldelink](#absenderprüfung-und-abmeldelink) |
 | Links in HTML Text | Siehe [Ausgabeformate](#suche-und-ausgabe) |
 | One Execution per Item | Startet für jede Nachricht oder Änderung einen eigenen Lauf. Sonst teilen sich gleichzeitig eintreffende Nachrichten einen Lauf. |
 
@@ -133,9 +154,9 @@ Alle Vorlagen sind inaktiv. Der Dokumentenupload ist zusätzlich deaktiviert. Ro
 
 ## Kalenderfreigabe einrichten
 
-Die [Vorlage](examples/calendar.json) verbindet **n8n-nodes-imap-agent 1.2.0** mit [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0). Die Vorlage enthält keine Zugangsdaten.
+Die [Vorlage](examples/calendar.json) verbindet **n8n-nodes-imap-agent 1.3.0** mit [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0). Die Vorlage enthält keine Zugangsdaten.
 
-1. Installiere `n8n-nodes-imap-agent@1.2.0` und `n8n-nodes-caldav-pro@4.2.0` in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
+1. Installiere `n8n-nodes-imap-agent@1.3.0` und `n8n-nodes-caldav-pro@4.2.0` in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
 2. Importiere die Vorlage und wähle für den Trigger und **Prepare Calendar Sync** ein IMAP-Konto mit Leserechten. Beginne mit einem Testordner. Der Trigger beachtet nur Nachrichten, die nach der Aktivierung eintreffen.
 3. Verwende in **Preview Invitation** und **Apply Approved Change** dieselben CalDAV-Zugangsdaten und denselben beschreibbaren Zielkalender. Kontrolliere die Zeitzone des Workflows. Für einen Test ohne Schreibzugriff aktiviere **Dry Run** in **Apply Approved Change** und deaktiviere die Option erst nach der Prüfung.
 4. Hinterlege in **Request Approval** deine SMTP-Zugangsdaten und ersetze beide Adressen mit der Endung `.invalid` durch feste eigene Adressen. Nur die vorgesehene Person sollte das Freigabepostfach lesen. Für die Antwort muss sie die n8n-Webhook-Adresse erreichen können.
