@@ -17,8 +17,9 @@ import {
 } from './helpers/connection';
 import { checkFolder, integer, names, chunks } from './helpers/policy';
 import { scan, type Cursor } from './helpers/watch';
-import { triggerV1, forVersion } from './descriptions';
+import { triggerV1, triggerV2Options, forVersion } from './descriptions';
 import { cursorV1, itemsV1, sampleV1, settingsV1 } from './helpers/triggerV1';
+import { rowsV2, type TriggerOptions } from './helpers/triggerContent';
 
 async function watch(
 	ctx: ITriggerFunctions,
@@ -28,7 +29,10 @@ async function watch(
 	interval: number,
 	data: IDataObject,
 	legacy?: ReturnType<typeof settingsV1>,
+	options: TriggerOptions = {},
 ) {
+	const content = !!(options.includeBody || options.includeHeaders);
+	const failed = new Map<number, number>();
 	const key = JSON.stringify([
 		ctx.getNode().credentials?.[String(ctx.getNode().parameters.account || 'imapApi')]?.id,
 		folder,
@@ -95,19 +99,38 @@ async function watch(
 				folder,
 				event,
 				(data[key] as unknown as Cursor | undefined) ?? (legacy ? cursorV1(data) : undefined),
-				!!legacy,
+				!!legacy || content,
 			);
 			stage = 'reading message content';
-			const rows = legacy
-				? await itemsV1(ctx, client, items, legacy, maxBytes)
-				: items.map((json) => ({ json }));
-			if (stopped) return;
-			if (legacy) {
-				delete data.lastUidNext;
-				delete data.uidValidity;
+			const size = options.separateExecutions ? 1 : batch;
+			// Save progress with every emitted group of new messages. Snapshots of flags and
+			// removals are only valid as a whole.
+			const groups =
+				content && !state.flags
+					? chunks(
+							items.sort((a, b) => Number(a.uid) - Number(b.uid)),
+							size,
+						)
+					: [items];
+			for (const group of groups) {
+				const rows = legacy
+					? await itemsV1(ctx, client, group, legacy, maxBytes)
+					: await rowsV2(ctx, client, group, maxBytes, options, failed);
+				if (stopped) return;
+				if (legacy) {
+					delete data.lastUidNext;
+					delete data.uidValidity;
+				}
+				const complete = group === groups[groups.length - 1];
+				data[key] = {
+					...state,
+					...(complete ? {} : { last: Number(group[group.length - 1].uid) }),
+				} as unknown as IDataObject;
+				for (const chunk of chunks(rows, size)) ctx.emit([chunk]);
 			}
-			data[key] = state as unknown as IDataObject;
-			for (const chunk of chunks(rows, batch)) ctx.emit([chunk]);
+			// Without new mail there is no group, but skipped messages still move the cursor.
+			if (!groups.length) data[key] = state as unknown as IDataObject;
+			failed.clear();
 			failures = 0;
 			lastFailure = '';
 			schedule(dirty ? 300 : interval);
@@ -192,6 +215,7 @@ export class ImapTrigger implements INodeType {
 					default: 60,
 				},
 			]),
+			...triggerV2Options,
 		],
 	};
 	methods = methods;
@@ -216,6 +240,9 @@ export class ImapTrigger implements INodeType {
 				5,
 				legacy ? 2147483 : 3600,
 			) * 1000;
+		const options = legacy
+			? undefined
+			: (this.getNodeParameter('options', {}) as unknown as TriggerOptions);
 		const data = this.getMode() === 'manual' ? {} : this.getWorkflowStaticData('node');
 		const stops: Array<() => Promise<void>> = [];
 		const closeFunction = async () => {
@@ -223,7 +250,7 @@ export class ImapTrigger implements INodeType {
 		};
 		try {
 			for (const folder of folders)
-				stops.push(await watch(this, folder, event, idle, interval, data, legacy));
+				stops.push(await watch(this, folder, event, idle, interval, data, legacy, options));
 		} catch (e) {
 			await closeFunction();
 			throw e;

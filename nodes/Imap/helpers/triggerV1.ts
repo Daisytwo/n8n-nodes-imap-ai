@@ -1,10 +1,8 @@
-import { buffer } from 'node:stream/consumers';
 import type { ImapFlow } from 'imapflow';
 import type { IDataObject, INodeExecutionData, ITriggerFunctions } from 'n8n-workflow';
-import { checkFolder, integer, jsonSafe } from './policy';
-import { Budget, DownloadLimitError } from './parts';
+import { checkFolder, integer } from './policy';
 import { open, safeLogout } from './connection';
-import { parseRawEmail } from './parser';
+import { withContent } from './triggerContent';
 import { scan, type Cursor } from './watch';
 
 type Filters = { subject?: string; from?: string; to?: string };
@@ -70,35 +68,12 @@ export async function itemsV1(
 			result.push({ json: { ...item, event } });
 			continue;
 		}
-		const uid = integer(item.uid, 'UID');
-		let raw: Buffer;
-		try {
-			if (Number(item.size) > maxBytes) throw new DownloadLimitError();
-			raw = await buffer(await new Budget(maxBytes).stream(client, uid));
-		} catch (error) {
-			if (!(error instanceof DownloadLimitError)) throw error;
-			ctx.logger.warn(
-				'IMAP trigger skipped content for UID ' +
-					uid +
-					' because it exceeds ' +
-					maxBytes +
-					' bytes.',
-			);
-			result.push({
-				json: { ...item, event, contentSkipped: true, skipReason: 'sizeLimitExceeded', maxBytes },
-			});
-			continue;
-		}
-		const parsed = await parseRawEmail(ctx, raw, uid, {
+		const row = await withContent(ctx, client, item, maxBytes, {
 			includeHeaders: options.includeHeaders,
 			includeAttachments: options.includeAttachments,
 			attachmentFilter: { maxSizeMB: options.maxAttachmentSizeMB ?? 25 },
-			flags: item.flags as string[],
 		});
-		result.push({
-			json: jsonSafe({ ...item, ...parsed.json, event }),
-			...(parsed.binary ? { binary: parsed.binary } : {}),
-		});
+		result.push({ ...row, json: { ...row.json, event } });
 	}
 	return result;
 }

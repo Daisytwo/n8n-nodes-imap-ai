@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Version 2 triggers can return text, HTML, recipients and headers of new messages with **Include Body** and **Include Headers**. Oversized messages arrive as metadata, and a message that fails to load five times no longer holds back later ones.
+- **One Execution per Item** starts a separate execution for every message or change. Messages that arrive together share one execution without it.
+- **Links in HTML Text** drops image addresses or all link targets when HTML is converted to text. It applies to Get, Search, Get Latest, Get Thread, AI Compact and the trigger. With it, table cells no longer run together and headings are not turned into capitals.
+- All options are off by default. Existing nodes and triggers keep their output.
+- Declare `html-to-text`, which Mailparser already installs, as a direct dependency.
+
 ## 1.0.2 — 2026-12-15
 
 - Read calendar text reported as US-ASCII as UTF-8 and fall back to the labelled encoding only if it is not valid UTF-8. Dovecot reports US-ASCII for invitations that declare no charset, so 1.0.1 garbled their umlauts without an error.

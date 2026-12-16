@@ -291,6 +291,50 @@ try {
 		await trigger.closeFunction();
 		trigger = undefined;
 	}
+	// Content, link removal and separate executions of the version 2 trigger.
+	const runs = [];
+	const contentState = {};
+	const withContent = () =>
+		new ImapTrigger().trigger.call({
+			...common,
+			getNode: () => ({ ...common.getNode(), typeVersion: 2 }),
+			getMode: () => 'trigger',
+			getWorkflowStaticData: () => contentState,
+			getNodeParameter: (k, d) =>
+				({
+					event: 'unread',
+					interval: 5,
+					options: {
+						includeBody: true,
+						includeHeaders: true,
+						textLinks: 'none',
+						separateExecutions: true,
+					},
+				})[k] ?? d,
+			emit: ([rows]) => runs.push(rows.map((r) => r.json)),
+		});
+	trigger = await withContent();
+	await trigger.closeFunction();
+	const picture =
+		'Content-Type: text/html; charset=utf-8\r\n\r\n' +
+		'<img src="https://i.example/p.gif"><table><tr><td>Code</td><td>1234</td></tr></table>' +
+		'<a href="https://t.example/x">Öffnen</a>';
+	const arrivals = [];
+	for (const [subject, extra] of [['Plain'], ['Html', picture]])
+		arrivals.push((await one('append', { rawMessage: email(subject, extra) })).json.uid);
+	trigger = await withContent();
+	assert.deepEqual(
+		runs.map((r) => r.map((j) => j.uid)),
+		arrivals.map((uid) => [uid]),
+	);
+	assert.match(runs[0][0].textPlain, /^Hello/);
+	assert.equal(runs[0][0].headers['x-test'], 'foo');
+	assert.equal(runs[1][0].textPlain, 'Code 1234\n\nÖffnen');
+	assert.match(runs[1][0].textHtml, /i\.example/);
+	assert.ok(!(await one('get', { uid: arrivals[1] })).json.flags.includes('\\Seen'));
+	await trigger.closeFunction();
+	trigger = undefined;
+	console.log('Version 2 trigger content and separate executions passed');
 	// Exercise the real IMAP BODYSTRUCTURE, decoded stream and cursor across reconnects.
 	const latin = Buffer.from(ics.replace('Planning', 'Prüfung Straße\r\nLOCATION:Köln'), 'latin1');
 	const mime = [

@@ -87,6 +87,22 @@ const uidOps = [
 	'detectCancellation',
 ];
 const messageResources = ['email', 'download', 'calendar'];
+const textLinks = field('textLinks', 'Links in HTML Text', {
+	type: 'options',
+	default: 'all',
+	options: [
+		{ name: 'Keep Links and Image Addresses', value: 'all' },
+		{ name: 'Keep Links Only', value: 'links' },
+		{ name: 'Remove All Links', value: 'none' },
+	],
+	description:
+		'How to turn HTML into text when the sender included no plain text. Image and tracking addresses can fill a short preview before the actual content.',
+});
+const includeHeaders = toggle(
+	'includeHeaders',
+	'Include Headers',
+	'return message headers, even without the body',
+);
 const readOptions = [
 	field('format', 'Output Format', {
 		type: 'options',
@@ -99,7 +115,8 @@ const readOptions = [
 			{ name: 'Standard', value: 'standard' },
 		],
 	}),
-	toggle('includeHeaders', 'Include Headers', 'return message headers, even without the body'),
+	includeHeaders,
+	textLinks,
 	toggle('stripHtml', 'Remove HTML', 'omit the HTML version'),
 	toggle('stripSignature', 'Remove Signature', 'cut the text at a standard signature separator'),
 	toggle('stripQuotes', 'Remove Quotes', 'remove quoted replies from the text'),
@@ -393,4 +410,21 @@ export const triggerV1 = forVersion(1, [
 		...num('manualSample', 'Manual Trigger Sample Size', 5),
 		typeOptions: { minValue: 1, maxValue: 50 },
 	},
+]);
+
+export const triggerV2Options = forVersion(2, [
+	collection('options', 'Options', [
+		toggle(
+			'includeBody',
+			'Include Body',
+			'return text, HTML, recipients and date of each new message',
+		),
+		includeHeaders,
+		textLinks,
+		toggle(
+			'separateExecutions',
+			'One Execution per Item',
+			'start a separate execution for every message or change instead of one for all. Executions can run in parallel.',
+		),
+	]),
 ]);
