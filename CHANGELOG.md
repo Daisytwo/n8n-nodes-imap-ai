@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Bundle all third-party libraries into the package. It no longer installs dependencies of its own, so updating in a running n8n no longer fails with "The specified package could not be loaded" when a library moves to another folder. Version 1.1.1 still had this problem when updating from 0.4.0.
+- List the bundled libraries and their licenses in `THIRD_PARTY_LICENSES.txt`.
+- Nodes, options and output stay the same.
+
 ## 1.1.1 — 2026-12-16
 
 - Fix the update from 1.0.x in a running n8n, which stopped with "The specified package could not be loaded". Version 1.1.0 declared `html-to-text` as a direct dependency. That moved its files, and a running n8n kept looking for them in the old folder. The package now uses the copy that belongs to Mailparser.

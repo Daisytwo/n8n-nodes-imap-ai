@@ -154,6 +154,8 @@ npm run check:package
 npm pack
 ```
 
+The build bundles all third-party libraries into `dist/nodes/Imap/vendor.js`. Import libraries only through `nodes/Imap/vendor.ts` and list them under `devDependencies`. The package check rejects runtime dependencies.
+
 Install the resulting tarball into the `nodes` directory in a disposable self-hosted n8n user folder and restart n8n. Use the same Node.js runtime as the target instance. The CI matrix builds against 1.x and 2.x versions of n8n-workflow.
 
 For an isolated IMAPS test, use Java 21 and download [GreenMail standalone 2.1.3](https://repo.maven.apache.org/maven2/com/icegreen/greenmail-standalone/2.1.3/greenmail-standalone-2.1.3.jar) as `greenmail.jar` in this directory. Run `npm run test:imap` after build. The script checks the jar checksum, starts a loopback test server on ports 3993 and 8080 and stops it on exit. Use free ports and disposable fixtures.
@@ -162,4 +164,4 @@ For the local cross-node test, build CalDAV Pro 4.2.0 in a separate directory, i
 
 Run `npm run test:coverage` to enforce the 90% line coverage minimum. Configure npm trusted publishing for `Daisytwo/n8n-nodes-imap-ai` and `publish.yml`. For stable releases, bump the package version and merge to `main` with the exact commit title `Release n8n-nodes-imap-agent <version> [publish npm]`. After CI passes, the workflow creates the tag and GitHub release and publishes the tested archive with provenance under `latest`. Alternatively, publish a GitHub release with a matching `v<version>` tag. Prereleases use `next`.
 
-MIT · [License](LICENSE)
+MIT · [License](LICENSE) · Licenses of the bundled libraries: `THIRD_PARTY_LICENSES.txt` in the npm package
