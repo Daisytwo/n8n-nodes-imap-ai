@@ -1,5 +1,6 @@
 import type { ImapFlow } from 'imapflow';
 import type { IDataObject, INodeExecutionData, ITriggerFunctions } from 'n8n-workflow';
+import { matches, type Headers } from './filter';
 import { checkFolder, integer } from './policy';
 import { open, safeLogout } from './connection';
 import { withContent } from './triggerContent';
@@ -34,18 +35,6 @@ export function cursorV1(data: IDataObject): Cursor | undefined {
 	return { validity: String(data.uidValidity), last: integer(data.lastUidNext, 'Next UID') - 1 };
 }
 
-function matches(item: IDataObject, filter: Filters) {
-	const includes = (text: string, value?: string) =>
-		!value || text.toLowerCase().includes(value.toLowerCase());
-	const addresses = (name: string) =>
-		((item[name] ?? []) as IDataObject[]).map((a) => [a.name, a.address].join(' ')).join(' ');
-	return (
-		includes(String(item.subject ?? ''), filter.subject) &&
-		includes(addresses('from'), filter.from) &&
-		includes(addresses('to'), filter.to)
-	);
-}
-
 export async function itemsV1(
 	ctx: ITriggerFunctions,
 	client: ImapFlow,
@@ -54,6 +43,12 @@ export async function itemsV1(
 	maxBytes: number,
 ) {
 	const { events, filters, options } = settings;
+	const only = (value?: string) => (value ? [value] : undefined);
+	const wanted = {
+		subject: only(filters.subject),
+		from: only(filters.from),
+		to: only(filters.to),
+	};
 	const result: INodeExecutionData[] = [];
 	for (const item of items) {
 		const event =
@@ -63,7 +58,7 @@ export async function itemsV1(
 			result.push({ json: { ...item, path: item.mailbox, event } });
 			continue;
 		}
-		if (!matches(item, filters)) continue;
+		if (!matches({ ...(item as Headers), cc: undefined }, wanted)) continue;
 		if (!options.includeBody && !options.includeHeaders && !options.includeAttachments) {
 			result.push({ json: { ...item, event } });
 			continue;

@@ -39,6 +39,7 @@ const node = new Imap();
 const common = {
 	getCredentials: async () => credentials,
 	getNode: () => ({ name: 'Test', parameters: {} }),
+	getTimezone: () => 'Europe/Berlin',
 	helpers: {
 		prepareBinaryData: async (data, fileName, mimeType) => ({
 			data: Buffer.isBuffer(data) ? data : await buffer(data),
@@ -254,6 +255,29 @@ try {
 		targetFolder: 'Drafts',
 	});
 	assert.equal((await one('count', { options: { otherFolders: 'Drafts' } })).json.count, 3);
+	const answered = await one('replyDraft', {
+		uid: first,
+		draftBody: 'Grüße',
+		targetFolder: 'Drafts',
+		draftOptions: { bcc: 'hidden@example.org' },
+	});
+	const original = (await one('get', { uid: first })).json;
+	assert.equal(answered.json.inReplyTo, original.messageId);
+	const reply = await one('get', {
+		uid: answered.json.uid ?? (await one('getLatest', { mailbox: 'Drafts' })).json.uid,
+		mailbox: 'Drafts',
+		options: { includeHeaders: true },
+	});
+	assert.equal(reply.json.subject, 'Re: ' + original.subject);
+	assert.deepEqual(
+		reply.json.to.map((x) => x.address),
+		original.from.map((x) => x.address),
+	);
+	assert.equal(reply.json.headers['in-reply-to'], original.messageId);
+	assert.ok(reply.json.flags.includes('\\Draft'));
+	assert.equal(reply.json.bcc[0].address, 'hidden@example.org');
+	assert.match(reply.json.textPlain, /^Grüße\n\n2027-01-01 \d\d:00, demo@localhost:\n> Hello/);
+	console.log('Reply draft passed');
 	const copied = await one('copy', { uid: first, targetFolder: 'Archive' });
 	assert.equal(copied.json.copied, true);
 	const moved = await one('trash', { uid: second, targetFolder: 'Trash' });
@@ -335,6 +359,29 @@ try {
 	await trigger.closeFunction();
 	trigger = undefined;
 	console.log('Version 2 trigger content and separate executions passed');
+	const filtered = [];
+	const filterState = {};
+	const withFilter = () =>
+		new ImapTrigger().trigger.call({
+			...common,
+			getNode: () => ({ ...common.getNode(), typeVersion: 2 }),
+			getMode: () => 'trigger',
+			getWorkflowStaticData: () => filterState,
+			getNodeParameter: (k, d) =>
+				({ interval: 5, filters: { from: 'nobody\nDEMO@', subject: 'grün' } })[k] ?? d,
+			emit: ([rows]) => filtered.push(...rows.map((r) => r.json.subject)),
+		});
+	trigger = await withFilter();
+	await trigger.closeFunction();
+	for (const subject of ['Other', '=?utf-8?Q?Angebot_Gr=C3=BCn?=', 'Last'])
+		await one('append', { rawMessage: email(subject) });
+	for (let i = 0; i < 2; i++) {
+		trigger = await withFilter();
+		await trigger.closeFunction();
+	}
+	trigger = undefined;
+	assert.deepEqual(filtered, ['Angebot Grün']);
+	console.log('Version 2 trigger filters passed');
 	// Exercise the real IMAP BODYSTRUCTURE, decoded stream and cursor across reconnects.
 	const latin = Buffer.from(ics.replace('Planning', 'Prüfung Straße\r\nLOCATION:Köln'), 'latin1');
 	const mime = [

@@ -16,8 +16,9 @@ import {
 	failureReason,
 } from './helpers/connection';
 import { checkFolder, integer, names, chunks } from './helpers/policy';
+import { messageFilter, type MessageFilter } from './helpers/filter';
 import { scan, type Cursor } from './helpers/watch';
-import { triggerV1, triggerV2Options, forVersion } from './descriptions';
+import { triggerV1, triggerV2Filters, triggerV2Options, forVersion } from './descriptions';
 import { cursorV1, itemsV1, sampleV1, settingsV1 } from './helpers/triggerV1';
 import { rowsV2, type TriggerOptions } from './helpers/triggerContent';
 
@@ -30,6 +31,7 @@ async function watch(
 	data: IDataObject,
 	legacy?: ReturnType<typeof settingsV1>,
 	options: TriggerOptions = {},
+	filter?: MessageFilter,
 ) {
 	const content = !!(options.includeBody || options.includeHeaders);
 	const failed = new Map<number, number>();
@@ -100,6 +102,7 @@ async function watch(
 				event,
 				(data[key] as unknown as Cursor | undefined) ?? (legacy ? cursorV1(data) : undefined),
 				!!legacy || content,
+				filter,
 			);
 			stage = 'reading message content';
 			const size = options.separateExecutions ? 1 : batch;
@@ -215,6 +218,7 @@ export class ImapTrigger implements INodeType {
 					default: 60,
 				},
 			]),
+			triggerV2Filters,
 			...triggerV2Options,
 		],
 	};
@@ -243,6 +247,11 @@ export class ImapTrigger implements INodeType {
 		const options = legacy
 			? undefined
 			: (this.getNodeParameter('options', {}) as unknown as TriggerOptions);
+		// Flag changes and removals are reported without sender, recipient or subject.
+		const filter =
+			!legacy && ['new', 'unread', 'attachment'].includes(event)
+				? messageFilter(this.getNodeParameter('filters', {}) as IDataObject)
+				: undefined;
 		const data = this.getMode() === 'manual' ? {} : this.getWorkflowStaticData('node');
 		const stops: Array<() => Promise<void>> = [];
 		const closeFunction = async () => {
@@ -250,7 +259,7 @@ export class ImapTrigger implements INodeType {
 		};
 		try {
 			for (const folder of folders)
-				stops.push(await watch(this, folder, event, idle, interval, data, legacy, options));
+				stops.push(await watch(this, folder, event, idle, interval, data, legacy, options, filter));
 		} catch (e) {
 			await closeFunction();
 			throw e;

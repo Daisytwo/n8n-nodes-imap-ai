@@ -60,7 +60,7 @@ Each group links to screenshots from the n8n editor with a test mailbox.
 | --- | --- |
 | [Read](docs/read.png) | Search, Count, Get, Get Latest, Get Thread |
 | [Organize](docs/move.png) | Move, Bulk Move, Copy, Archive, Move to Trash, Restore, Delete Permanently |
-| [Flags and drafts](docs/write.png) | Flag, Unflag, Mark Read, Mark Unread, Bulk Mark Read, Save Draft, Append |
+| [Flags and drafts](docs/write.png) | Flag, Unflag, Mark Read, Mark Unread, Bulk Mark Read, Save Draft, Save Reply Draft, Append |
 | [Mailbox](docs/folders.png) | List, Status, Quota, Test Connection, Create, Rename, Delete |
 | [Download](docs/files.png) | List Attachments, Download Attachments, Download EML |
 | [Calendar Invitation](docs/invites.png) | Extract Calendar Invitation, Extract ICS, Get Meeting Details, Detect Meeting Update, Detect Meeting Cancellation, Prepare CalDAV Sync |
@@ -89,9 +89,20 @@ Quote and signature removal are heuristics. Text cleanup drops the original HTML
 
 ### Writes and retries
 
-Use comma-separated UIDs from one folder for bulk operations. Include Expected UIDVALIDITY for messages selected earlier. Leave the special folder blank for server discovery or pick an explicit destination. Restore defaults to INBOX. Save Draft uses APPEND with the Draft flag. It sends no email.
+Use comma-separated UIDs from one folder for bulk operations. Include Expected UIDVALIDITY for messages selected earlier. Leave the special folder blank for server discovery or pick an explicit destination. Restore defaults to INBOX. Save Draft and Save Reply Draft use APPEND with the Draft flag. They send no email.
 
 The node checks UID existence before writes and reads back flags after changes. Permanent deletion requires UIDPLUS. A server without MOVE must support UIDPLUS and confirm the copy before the source is removed. Copy can return `status: "unconfirmed"` without a UID mapping. Check the destination before retrying. Multi-step operations may partially succeed. A removal confirms absence from the selected folder, not erasure across a provider's store.
+
+### Reply drafts
+
+**Save Reply Draft** answers the message with the given UID and saves the result in the Drafts folder, or in a folder you choose. Your mail program shows it in the same conversation.
+
+- The draft goes to Reply-To or the sender. If you answer a message of your own, it goes to that message's recipients.
+- **Reply to All** adds the other recipients as Cc. Your own address is left out if it is the user of the credential or set as **From**. Set **From** when you use an alias.
+- **Quote Original Message** adds the original text below yours and is on by default. HTML messages are quoted as text, without pictures or markup.
+- **Options** add From, Cc, Bcc, attachments from input binary fields and an HTML body. They also apply to **Save Draft**.
+
+The original message stays unchanged and is not marked as answered, because nothing has been sent yet. Attachments of the original are not copied.
 
 ## Trigger
 
@@ -108,7 +119,9 @@ The node checks UID existence before writes and reads back flags after changes. 
 | Links in HTML Text | See [output formats](#search-and-read) |
 | One Execution per Item | Starts a separate execution for every message or change. Without it, messages that arrive together share one execution. |
 
-All four are off by default, so existing triggers keep their output. Separate executions can run in parallel. Make steps such as creating a folder safe to repeat, and limit concurrency in n8n if a backlog could start many at once.
+**Filters** start the workflow only for matching new messages. **From Contains**, **Recipient Contains** (To and Cc) and **Subject Contains** take one value per line, and any of them is enough. If you add more than one field, all of them must match. Case does not matter. Skipped messages are not downloaded and are not reported later if you change the filter. Filters apply to New Email, New Unread Email and New Attachment.
+
+All options and filters are off by default, so existing triggers keep their output. Separate executions can run in parallel. Make steps such as creating a folder safe to repeat, and limit concurrency in n8n if a backlog could start many at once.
 
 A message above the credential's size limit arrives with its metadata, `contentSkipped: true` and `skipReason: "sizeLimitExceeded"`. If reading one message fails five times in a row, it arrives with `skipReason: "unreadable"` so that later messages are not held back. Check `{{ $json.contentSkipped === true }}` before processing content.
 

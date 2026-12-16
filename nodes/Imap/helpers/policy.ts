@@ -75,6 +75,7 @@ export function authorize(p: Policy, resource: string, op: string, confirm = fal
 			'archive',
 			'restore',
 			'saveDraft',
+			'replyDraft',
 		].includes(op)
 	)
 		return;
