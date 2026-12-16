@@ -1,4 +1,4 @@
-import ICAL from 'ical.js';
+import { ICAL } from '../../vendor';
 
 // The unit of approval is a CalDAV object, not one row per VEVENT. Detached
 // exceptions share their master's UID and must travel in the same object.

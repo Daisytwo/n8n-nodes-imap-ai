@@ -1,4 +1,5 @@
-import { simpleParser, type ParsedMail, type Attachment as MailAttachment } from 'mailparser';
+import type { ParsedMail, Attachment as MailAttachment } from 'mailparser';
+import { simpleParser } from '../vendor';
 import type {
 	IBinaryData,
 	IBinaryKeyData,

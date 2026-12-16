@@ -6,7 +6,8 @@ import type {
 	INodeProperties,
 	INodeTypeDescription,
 } from 'n8n-workflow';
-import { ImapFlow, type ImapFlowOptions } from 'imapflow';
+import type { ImapFlowOptions } from 'imapflow';
+import { ImapFlow } from '../vendor';
 import { allowed, checkFolder, policy } from './policy';
 
 type Context = IExecuteFunctions | ITriggerFunctions | ILoadOptionsFunctions;

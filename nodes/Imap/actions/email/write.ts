@@ -1,6 +1,6 @@
 import type { ImapFlow } from 'imapflow';
 import type { IExecuteFunctions } from 'n8n-workflow';
-import MailComposer from 'nodemailer/lib/mail-composer';
+import { MailComposer } from '../../vendor';
 import { checkFolder, integer, jsonSafe, select, uids, type Policy } from '../../helpers/policy';
 import { resolveSequence, sequenceOps } from '../../helpers/uidSequence';
 
