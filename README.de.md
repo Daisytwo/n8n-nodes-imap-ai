@@ -73,6 +73,8 @@ Die Felder werden mit UND verknüpft. Für **OR Criteria** verwende zum Beispiel
 - **Full** lädt die vollständige Nachricht und gibt die Anhänge als Binärdaten aus.
 - **Raw EML** liefert die Originalnachricht im Binärfeld `data`.
 
+**Links in HTML Text** legt fest, wie aus HTML Text wird, wenn der Absender keinen Klartext mitschickt. Ohne Änderung bleiben alle Adressen erhalten. **Keep Links Only** lässt Bildadressen weg, **Remove All Links** auch die Linkziele. Beide behalten den Wortlaut, trennen Tabellenzellen durch ein Leerzeichen und wandeln Überschriften nicht in Großbuchstaben um. Auch HTML-Nachrichten mit eingebetteten Bildern liefern damit Text. Ein Klartextteil des Absenders bleibt immer unverändert.
+
 Textbereinigung entfernt bei Bedarf Zitatzeilen und übliche Signaturtrenner. Die Erkennung ist heuristisch. Die bereinigte Ausgabe lässt das ursprüngliche HTML weg. **Download Attachments** lädt die ausgewählten MIME-Teile als Datenstrom in `attachment_0`, `attachment_1` und weitere Felder. Benannte Inline-Dateien und Kalenderteile zählen mit. Bei Überschreitung der Obergrenze schlägt das Eingabe-Item fehl.
 
 ### Änderungen im Postfach
@@ -88,6 +90,19 @@ Endgültiges Löschen von Nachrichten erfordert UIDPLUS. Beim Verschieben ohne M
 **Kalendereinladungen** · Die Node liest den im MIME-Teil angegebenen Zeichensatz und verwendet ohne Angabe UTF-8, auch wenn der Server dafür US-ASCII meldet. Bei unbekannter oder ungültiger Kodierung stoppt das Einlesen dieser Einladung. Mit **Extract ICS** erhältst du die unveränderten Dateidaten.
 
 Der [IMAP AI Trigger](docs/trigger.png) unterstützt neue E-Mails, neue ungelesene E-Mails, neue Anhänge, entfernte Nachrichten, geänderte Markierungen und allgemeine Ordneränderungen. Je überwachtem Ordner entsteht eine Verbindung. IDLE wird durch regelmäßige Prüfungen ergänzt. Alternativ kannst du reines Polling wählen. Verbindungsabbrüche führen zu erneuten Verbindungsversuchen mit wachsendem Abstand.
+
+Der Trigger gibt UID und Ordner aus. Den Inhalt holst du mit Get oder Download, oder du ergänzt ihn unter **Options**:
+
+| Option (Node-Version 2) | Wirkung |
+| --- | --- |
+| Include Body | Ergänzt Text, HTML, Empfänger und Datum jeder neuen Nachricht. Sie gilt dadurch nicht als gelesen. |
+| Include Headers | Ergänzt alle Kopfzeilen, auch ohne Nachrichtentext |
+| Links in HTML Text | Siehe [Ausgabeformate](#suche-und-ausgabe) |
+| One Execution per Item | Startet für jede Nachricht oder Änderung einen eigenen Lauf. Sonst teilen sich gleichzeitig eintreffende Nachrichten einen Lauf. |
+
+Alle vier sind zunächst aus, bestehende Trigger geben also dasselbe aus wie bisher. Getrennte Läufe können parallel arbeiten. Schritte wie das Anlegen eines Ordners müssen deshalb auch doppelt funktionieren. Begrenze die Zahl gleichzeitiger Läufe in n8n, wenn sich viele Nachrichten anstauen können.
+
+Eine Nachricht über dem Größenlimit der Zugangsdaten kommt mit Metadaten, `contentSkipped: true` und `skipReason: "sizeLimitExceeded"` an. Schlägt das Lesen einer Nachricht fünfmal hintereinander fehl, kommt sie mit `skipReason: "unreadable"` an und hält spätere Nachrichten nicht auf. Prüfe `{{ $json.contentSkipped === true }}` vor der Inhaltsverarbeitung.
 
 Bei der ersten Aktivierung und nach einem Wechsel von UIDVALIDITY wird der vorhandene Bestand als Ausgangspunkt übernommen. Löschungen und Markierungsänderungen erkennt die Node durch Vergleiche des Ordnerbestands. Das benötigt bei großen Ordnern entsprechend mehr Ressourcen. Änderungen zwischen zwei Prüfungen können zusammenfallen.
 

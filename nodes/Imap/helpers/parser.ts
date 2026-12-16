@@ -5,6 +5,7 @@ import type {
 	IExecuteFunctions,
 	ITriggerFunctions,
 } from 'n8n-workflow';
+import { htmlText, type TextLinks } from './htmlText';
 
 /**
  * Ergebnis-Shape einer geparsten Email — optimiert darauf, dass ein
@@ -90,6 +91,21 @@ function matchesAttachment(a: MailAttachment, f?: AttachmentFilter): boolean {
 }
 
 /**
+ * Text ohne Bild- oder Linkadressen. Ein vom Absender mitgeschickter Textteil bleibt unverändert.
+ */
+async function readableText(parsed: ParsedMail, links: Exclude<TextLinks, 'all'>) {
+	const text = parsed.text ?? '';
+	if (!parsed.html) return parsed.text;
+	// Mailparser repeats separate text parts inside the HTML but leaves alternatives out.
+	// A list footer next to an HTML body must not be mistaken for the whole message.
+	const separate = (parsed.textAsHtml ?? '')
+		.split('<br/>\n')
+		.some((part) => part && part !== '<p></p>' && (parsed.html as string).includes(part));
+	if (text.trim() && !separate) return text;
+	return (await htmlText(parsed.html, links)) || parsed.text;
+}
+
+/**
  * Parst einen Raw-Email-Buffer (RFC822) und packt das Ergebnis plus
  * optional die Attachments in n8n-Binary-Data.
  */
@@ -102,9 +118,11 @@ export async function parseRawEmail(
 		attachmentFilter?: AttachmentFilter;
 		includeHeaders?: boolean;
 		flags?: string[];
+		textLinks?: TextLinks;
 	} = {},
 ): Promise<{ json: ParsedEmailJson; binary?: IBinaryKeyData }> {
-	const parsed = await simpleParser(raw);
+	const links = options.textLinks ?? 'all';
+	const parsed = await simpleParser(raw, links === 'all' ? {} : { skipHtmlToText: true });
 
 	const json: ParsedEmailJson = {
 		uid,
@@ -116,7 +134,7 @@ export async function parseRawEmail(
 		bcc: flattenAddresses(parsed.bcc),
 		replyTo: flattenAddresses(parsed.replyTo),
 		date: parsed.date ? parsed.date.toISOString() : undefined,
-		textPlain: parsed.text,
+		textPlain: links === 'all' ? parsed.text : await readableText(parsed, links),
 		textHtml: typeof parsed.html === 'string' ? parsed.html : undefined,
 		flags: options.flags,
 	};

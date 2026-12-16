@@ -14,6 +14,7 @@ import {
 	type Policy,
 } from '../../helpers/policy';
 import { parseRawEmail } from '../../helpers/parser';
+import { htmlText, type TextLinks } from '../../helpers/htmlText';
 import { setFlags } from './write';
 
 export interface ReadOptions {
@@ -29,6 +30,7 @@ export interface ReadOptions {
 	stripQuotes?: boolean;
 	stripSignature?: boolean;
 	maxTextLength?: number;
+	textLinks?: TextLinks;
 	otherFolders?: string;
 }
 type Hit = { uid: number; mailbox: string; uidValidity: string; arrival: number };
@@ -197,6 +199,7 @@ async function render(
 			includeHeaders: o.includeHeaders || o.format === 'full',
 			includeAttachments: o.format !== 'compact' && (o.includeAttachments || o.format === 'full'),
 			flags: meta.flags,
+			textLinks: o.textLinks,
 		});
 		json = jsonSafe({
 			...meta,
@@ -215,7 +218,10 @@ async function render(
 		if (part) {
 			const bytes = await buffer(await budget.stream(client, h.uid, part.part || '1'));
 			preview = bytes.toString('utf8');
-			if (part.type.toLowerCase() === 'text/html') {
+			const links = o.textLinks ?? 'all';
+			if (part.type.toLowerCase() === 'text/html' && links !== 'all') {
+				preview = await htmlText(preview, links);
+			} else if (part.type.toLowerCase() === 'text/html') {
 				const parsed = await simpleParser(
 					Buffer.concat([Buffer.from('Content-Type: text/html; charset=utf-8\r\n\r\n'), bytes]),
 				);

@@ -81,6 +81,8 @@ Filters are combined with AND. **OR Criteria** accepts a JSON array such as `[{"
 | Full | Parsed body, headers and attachment binaries |
 | Raw EML | Original message in binary field `data` |
 
+**Links in HTML Text** controls how HTML becomes text when the sender included no plain text. The default keeps every address. **Keep Links Only** drops image addresses, **Remove All Links** drops link targets too. Both keep the wording, put a space between table cells and no longer turn headings into capitals. They also return text for HTML messages with inline images. A plain text part from the sender is never changed.
+
 Quote and signature removal are heuristics. Text cleanup drops the original HTML. Standard body parsing and Full load complete messages. AI Compact downloads the selected text part and skips separate attachment parts. Download Attachments streams matching parts to binary fields `attachment_0`, `attachment_1` and so on. Actual storage depends on n8n's binary mode. An oversized download fails the item. MIME structure sizes may reflect encoded bytes. Named inline parts and calendar parts are included.
 
 [See a compact result](docs/compact.png)
@@ -97,7 +99,18 @@ The node checks UID existence before writes and reads back flags after changes. 
 
 **Calendar invitations** · Parsing uses the MIME part's declared charset and defaults to UTF-8, also when the server reports US-ASCII for a part that declares none. Unsupported or invalid encodings stop parsing that invitation. **Extract ICS** preserves the original bytes.
 
-[IMAP AI Trigger](docs/trigger.png) watches one or more exact folder paths, with a connection per folder. Choose **New Email**, **New Unread Email**, **New Attachment**, **Email Deleted**, **Flags Changed** or **Mailbox Changed**. Outputs contain a UID and folder identity. Use Get or Download for payloads.
+[IMAP AI Trigger](docs/trigger.png) watches one or more exact folder paths, with a connection per folder. Choose **New Email**, **New Unread Email**, **New Attachment**, **Email Deleted**, **Flags Changed** or **Mailbox Changed**. Outputs contain a UID and folder identity. Use Get or Download for payloads, or add the message under **Options**.
+
+| Trigger option (node version 2) | Effect |
+| --- | --- |
+| Include Body | Adds text, HTML, recipients and date to each new message. Reading does not mark it as read. |
+| Include Headers | Adds all message headers, also without the body |
+| Links in HTML Text | See [output formats](#search-and-read) |
+| One Execution per Item | Starts a separate execution for every message or change. Without it, messages that arrive together share one execution. |
+
+All four are off by default, so existing triggers keep their output. Separate executions can run in parallel. Make steps such as creating a folder safe to repeat, and limit concurrency in n8n if a backlog could start many at once.
+
+A message above the credential's size limit arrives with its metadata, `contentSkipped: true` and `skipReason: "sizeLimitExceeded"`. If reading one message fails five times in a row, it arrives with `skipReason: "unreadable"` so that later messages are not held back. Check `{{ $json.contentSkipped === true }}` before processing content.
 
 IDLE wakes the watcher on changes and the periodic check catches missed notifications. Polling uses only the configured interval. Transient failures reconnect with backoff. On first activation and after a UIDVALIDITY change, the watcher baselines existing messages. Deleted, Flags Changed and Mailbox Changed compare snapshots, so their cost scales with folder size and intermediate changes may be coalesced.
 
