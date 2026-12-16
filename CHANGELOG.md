@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 2026-12-16
 
 - Version 2 triggers can return text, HTML, recipients and headers of new messages with **Include Body** and **Include Headers**. Oversized messages arrive as metadata, and a message that fails to load five times no longer holds back later ones.
 - **One Execution per Item** starts a separate execution for every message or change. Messages that arrive together share one execution without it.
