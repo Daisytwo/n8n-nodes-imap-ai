@@ -279,6 +279,28 @@ it('refuses transfers to disallowed targets and detects missing source UIDs', as
 		'Full Access',
 	);
 	expect(c.messageCopy).not.toHaveBeenCalled();
+	// The server prefix can be left out, and some servers ignore upper and lower case.
+	const prefixed = {
+		...writer(),
+		search: async () => [7],
+		namespace: { prefix: 'INBOX.' },
+		list: async () => [
+			{ specialUse: '\\Trash', path: 'INBOX.Trash', delimiter: '.' },
+			{ path: 'INBOX.Shop', delimiter: '.' },
+			{ path: 'INBOX.Trashy', delimiter: '.' },
+		],
+	};
+	const assistant = (op: string, targetFolder: string) =>
+		invoke('email', op, prefixed, { targetFolder, uids: '7' }, 2, { profile: 'assistant' });
+	for (const op of ['move', 'bulkMove', 'copy', 'restore', 'archive'])
+		for (const target of ['INBOX.Trash', 'Trash', 'trash', 'inbox.TRASH', 'Trash.Old'])
+			await expect(assistant(op, target)).rejects.toThrow('Full Access');
+	expect(prefixed.messageCopy).not.toHaveBeenCalled();
+	for (const target of ['Shop', 'INBOX.Shop', 'Trashy'])
+		expect((await assistant('copy', target))[0].json.target).toBe(target);
+	expect((await invoke('email', 'copy', prefixed, { targetFolder: 'Trash' }))[0].json.target).toBe(
+		'Trash',
+	);
 	await expect(invoke('email', 'copy', { search: async () => [] })).rejects.toThrow('do not exist');
 	await expect(
 		invoke('email', 'archive', { ...writer(), list: async () => [] }, { targetFolder: '' }),

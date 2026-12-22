@@ -139,6 +139,56 @@ it.each(['On Friday John wrote:', 'Am Freitag schrieb Lisa:', '-----Original Mes
 		expect(cleanText('Top\r\n' + header + '\r\nHistory', { stripQuotes: true })).toBe('Top');
 	},
 );
+const oldMessage = '\n\nAlter Text\nmit zwei Zeilen';
+it.each([
+	[
+		'Gmail, wrapped before the address',
+		'Am Mo., 21. Dez. 2026 um 10:00 Uhr schrieb Max Mustermann <\nmax.mustermann@example.org>:\n\n> alt',
+	],
+	[
+		'Gmail in English, wrapped twice',
+		'On Mon, Dec 21, 2026 at 10:00 AM Max Mustermann\n<max.mustermann@example.org>\nwrote:\n\n> old',
+	],
+	['Thunderbird, wrapped name', 'Am 21.12.2026 um 10:00 schrieb Max\nMustermann:\n> alt'],
+	['Outlook', '-----Ursprüngliche Nachricht-----\nVon: Max' + oldMessage],
+	['Outlook in English', '-----Original Message-----\nFrom: Max' + oldMessage],
+	[
+		'new Outlook',
+		'Von: Max <max@example.org>\nGesendet: Montag, 21. Dezember 2026 10:00\nAn: Eva <eva@example.org>\nBetreff: Angebot' +
+			oldMessage,
+	],
+	[
+		'new Outlook with separator, bold labels, Cc and empty lines',
+		'________________________________\n*Von:* Max\n\n*Gesendet:* Montag\n\n*An:* Eva;\n Tom\n\n*Cc:* Lea\n\n*Betreff:* AW: Angebot' +
+			oldMessage,
+	],
+	[
+		'Outlook on a Mac',
+		'From: Max <max@example.org>\nDate: Monday, 21. December 2026 at 10:00\nTo: Eva\nSubject: Offer' +
+			oldMessage,
+	],
+])('removes the previous message from %s', (_name, quote) => {
+	expect(cleanText('Passt so.\n\nGruß Eva\n\n' + quote, { stripQuotes: true })).toBe(
+		'Passt so.\n\nGruß Eva',
+	);
+});
+it.each([
+	'Am 24. war ich da.\nGestern schrieb Lisa:\nKommt ihr auch?',
+	'Am Montag treffen wir uns.\nBitte bringt etwas mit:\nKuchen',
+	'Neue Anfrage\nVon: Max <max@example.org>\nDatum: 21.12.2026\nBetreff: Frage\nNachricht: Habt ihr offen?',
+	'Ihre Buchung\nVon: Berlin\nAn: Hamburg\nDatum: 21.12.2026',
+	'Von: Max\nGesendet: Montag\nAn: Eva\nBetreff: Rechnung\n\nNur weitergeleitet',
+	'Zur Info\n\n---------- Weitergeleitete Nachricht ---------\nVon: Max\nDatum: Montag\nAn: Eva\nBetreff: Rechnung\n\nInhalt',
+	'---------- Forwarded message ---------\nFrom: Max\nDate: Monday\nSubject: Invoice\nTo: Eva\n\nContent',
+])('keeps text that only resembles a quote: %#', (text) => {
+	expect(cleanText(text, { stripQuotes: true })).toBe(text);
+});
+it('stays fast on long and repetitive text', () => {
+	const text = ('Am 1 ' + 'a '.repeat(140) + '\nVon: x\n').repeat(20000);
+	const started = Date.now();
+	expect(cleanText(text, { stripQuotes: true })).toBe(text.trim());
+	expect(Date.now() - started).toBeLessThan(3000);
+});
 it('preserves long normal lines and removes quoted lines', () => {
 	const line = 'Am Montag ' + 'Text '.repeat(40000) + 'Ende';
 	expect(cleanText(line + '\n> quoted', { stripQuotes: true })).toBe(line);

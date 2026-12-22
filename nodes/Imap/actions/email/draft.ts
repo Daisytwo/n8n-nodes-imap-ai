@@ -30,8 +30,9 @@ function escapeHtml(text: string) {
 	return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 /** Local time without words, because the language of the conversation is unknown. */
-function localTime(date: Date | undefined, timeZone: string) {
-	if (!date || !Number.isFinite(+date)) return '';
+function localTime(date: Date | string | undefined, timeZone: string) {
+	// An unreadable date stays the text that the sender wrote.
+	if (!(date instanceof Date) || !Number.isFinite(+date)) return '';
 	return new Intl.DateTimeFormat('sv-SE', {
 		timeZone,
 		dateStyle: 'short',

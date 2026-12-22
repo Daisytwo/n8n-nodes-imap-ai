@@ -28,10 +28,26 @@ async function resolveTarget(client: ImapFlow, p: Policy, manual: string, specia
 	if (!target) throw new Error('No matching special-use folder. Choose a destination explicitly.');
 	return checkFolder(p, target.path);
 }
+/** Servers with a namespace list "INBOX.Shop" for a folder that can be addressed as "Shop". */
+function namespacePrefix(client: ImapFlow) {
+	return (client as unknown as { namespace?: { prefix?: string } }).namespace?.prefix ?? '';
+}
+/** Whether a folder is the trash or lies in it, however its path is written. */
+async function isTrash(client: ImapFlow, path: string) {
+	const same = (x: string) => x.normalize('NFC').toLowerCase();
+	const names = [path, namespacePrefix(client) + path].map(same);
+	return (await client.list())
+		.filter((box) => box.specialUse === '\\Trash')
+		.some((box) => {
+			const trash = same(box.path);
+			return names.some(
+				(x) => x === trash || (box.delimiter && x.startsWith(trash + box.delimiter)),
+			);
+		});
+}
 /** Returns whether the folder had to be created. Parallel runs may create the same one. */
 async function ensureFolder(client: ImapFlow, p: Policy, path: string) {
-	// Servers with a namespace list "INBOX.Shop" for a folder that can be addressed as "Shop".
-	const prefix = (client as unknown as { namespace?: { prefix?: string } }).namespace?.prefix ?? '';
+	const prefix = namespacePrefix(client);
 	const usable = async () =>
 		(await client.list()).some(
 			(box) =>
@@ -134,10 +150,7 @@ export async function write(
 	const manual = param('targetFolder') || (op === 'restore' ? 'INBOX' : '');
 	const target = special ? await resolveTarget(client, p, manual, special) : checkFolder(p, manual);
 	if (mailbox === target) throw new Error('Select a different target folder');
-	if (
-		p.profile === 'assistant' &&
-		(await client.list()).some((box) => box.path === target && box.specialUse === '\\Trash')
-	)
+	if (p.profile === 'assistant' && (await isTrash(client, target)))
 		throw new Error('Transfers to Trash require Full Access');
 	const copy = op === 'copy';
 	const fallback = !copy && !client.capabilities.has('MOVE');

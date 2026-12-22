@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.2 — 2026-12-22
+
+- **An Assistant can no longer move messages to the trash by a short folder name.** On servers with a folder prefix, `Trash` is the same folder as `INBOX.Trash`, but only the full path was refused. Different upper and lower case and folders inside the trash are refused as well. Read Only and Full Access work as before.
+- **Remove Quotes** recognizes replies from Outlook in German and English ("Von: … Gesendet: … An: … Betreff: …", "-----Ursprüngliche Nachricht-----") and introductions that a mail program wrapped, such as those from Gmail.
+- Update the bundled libraries, among them imapflow from 1.7.8 to 2.15.1 with many fixes for unusual server responses, interrupted downloads and OAuth2 sign-in. The package now contains 42 instead of 47 libraries.
+- Options and output fields stay the same.
+
 ## 1.3.1 — 2026-12-16
 
 - Correct `THIRD_PARTY_LICENSES.txt`: both `@zone-eu/mailsplit` entries showed the text of the EUPL, although the package uses the library under the MIT License.
