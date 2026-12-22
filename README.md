@@ -4,7 +4,7 @@
 
 Search a mailbox, pass selected attachments to another node, or let an AI assistant read a short message preview. This self-hosted n8n package contains **IMAP (AI)** with 35 operations and **IMAP AI Trigger** with six event types.
 
-**Installation** · For version **1.3.1**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
+**Installation** · For version **1.3.2**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
 
 ## Start with a read-only workflow
 
@@ -50,7 +50,7 @@ The provider-specific types use n8n's OAuth2 storage. On an IMAP authentication 
 | Assistant | Also move, copy, archive, restore, change flags and save drafts |
 | Full Access | Also move to Trash, append raw messages, manage folders and confirm permanent deletions |
 
-**Allowed Folders** takes one exact path per line. Blank permits all. Restrictions apply to source and destination, additional search folders, lists and the trigger. Rename and folder deletion require an unrestricted Full Access credential because they can affect descendants. Use separate credentials for different scopes. An Assistant can move mail to permitted folders. Restrict its destinations explicitly when needed.
+**Allowed Folders** takes one exact path per line. Blank permits all. Restrictions apply to source and destination, additional search folders, lists and the trigger. Rename and folder deletion require an unrestricted Full Access credential because they can affect descendants. Use separate credentials for different scopes. An Assistant can move mail to permitted folders, but not to the trash or a folder inside it. Restrict its destinations explicitly when needed.
 
 ## Operations
 
@@ -83,7 +83,7 @@ Filters are combined with AND. **OR Criteria** accepts a JSON array such as `[{"
 
 **Links in HTML Text** controls how HTML becomes text when the sender included no plain text. The default keeps every address. **Keep Links Only** drops image addresses, **Remove All Links** drops link targets too. Both keep the wording, put a space between table cells and no longer turn headings into capitals. They also return text for HTML messages with inline images. A plain text part from the sender is never changed.
 
-Quote and signature removal are heuristics. Text cleanup drops the original HTML. Standard body parsing and Full load complete messages. AI Compact downloads the selected text part and skips separate attachment parts. Download Attachments streams matching parts to binary fields `attachment_0`, `attachment_1` and so on. Actual storage depends on n8n's binary mode. An oversized download fails the item. MIME structure sizes may reflect encoded bytes. Named inline parts and calendar parts are included.
+**Remove Quotes** drops lines starting with `>` and everything below the introduction of a previous message, as Gmail, Thunderbird and Outlook write it in English and German. A message that starts with the header lines of Outlook is kept as forwarded content. Quote and signature removal are heuristics. Text cleanup drops the original HTML. Standard body parsing and Full load complete messages. AI Compact downloads the selected text part and skips separate attachment parts. Download Attachments streams matching parts to binary fields `attachment_0`, `attachment_1` and so on. Actual storage depends on n8n's binary mode. An oversized download fails the item. MIME structure sizes may reflect encoded bytes. Named inline parts and calendar parts are included.
 
 [See a compact result](docs/compact.png)
 
@@ -162,7 +162,7 @@ The example workflows are inactive. Document upload is also disabled. The red cr
 
 ## Calendar approval workflow
 
-Install `n8n-nodes-imap-agent@1.3.1` and [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0) in the same self-hosted n8n test instance and restart n8n.
+Install `n8n-nodes-imap-agent@1.3.2` and [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0) in the same self-hosted n8n test instance and restart n8n.
 
 1. Import [calendar.json](examples/calendar.json). Choose read-only IMAP credentials on the trigger and calendar reader. Use a test folder and a message arriving after activation.
 2. Select the same writable target calendar and credentials on both CalDAV nodes. Enable **Dry Run** on **Apply Approved Change** to rehearse with no writes, then disable it when ready. Set the workflow time zone for all-day and floating dates.
