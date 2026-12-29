@@ -1,10 +1,11 @@
 import type { ImapFlow, MessageAddressObject } from 'imapflow';
 import type { IExecuteFunctions } from 'n8n-workflow';
 import { MailComposer, simpleParser } from '../../vendor';
+import { missingMessage } from '../../helpers/errors';
 import { htmlText } from '../../helpers/htmlText';
 import { DownloadLimitError, type Budget } from '../../helpers/parts';
 import { integer, select, type Policy } from '../../helpers/policy';
-import { previewText } from '../../helpers/preview';
+import { previews } from '../../helpers/preview';
 
 type DraftOptions = {
 	from?: string;
@@ -25,6 +26,10 @@ const key = (address: string) => address.trim().toLowerCase();
 function unique(list: Address[], skip: Set<string>) {
 	const seen = new Set(skip);
 	return list.filter(({ address }) => !seen.has(key(address)) && !!seen.add(key(address)));
+}
+/** The addresses in a text field, including the members of a group. */
+function typed(text = ''): Address[] {
+	return addresses(text.trim() ? new MailComposer({ cc: text }).compile().getAddresses().cc : []);
 }
 function escapeHtml(text: string) {
 	return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -54,7 +59,7 @@ async function reply(
 		{ uid: true, envelope: true, bodyStructure: true, headers: ['References'] },
 		{ uid: true },
 	);
-	if (!message || !message.envelope) throw new Error('Message not found. Search again.');
+	if (!message || !message.envelope) throw missingMessage(uid, mailbox);
 	const { envelope } = message;
 
 	const sender = addresses(envelope.from);
@@ -84,8 +89,8 @@ async function reply(
 
 	let quote = '';
 	if (ctx.getNodeParameter('quoteOriginal', i, true) !== false) {
-		const text = await previewText(client, budget, uid, message.bodyStructure, 'links');
-		quote = text.replace(/\r\n?/g, '\n').trim();
+		const texts = await previews(client, budget, [{ ...message, uid }], 'links');
+		quote = (texts.get(uid) ?? '').replace(/\r\n?/g, '\n').trim();
 	}
 	const author = sender[0] ?? to[0];
 	const intro = [
@@ -138,7 +143,7 @@ export async function compose(
 	let html: string | undefined;
 	if (options.html) {
 		html = body;
-		text = await htmlText(body, 'links');
+		text = htmlText(body, 'links');
 	}
 	const quote = answer?.quote;
 	if (quote) {
@@ -159,7 +164,10 @@ export async function compose(
 		}
 	}
 
-	const cc = [...(answer?.cc ?? []), ...(options.cc?.trim() ? [options.cc] : [])];
+	const extraCc = typed(options.cc);
+	const replyCc = unique(answer?.cc ?? [], new Set(extraCc.map(({ address }) => key(address))));
+	const cc = [...replyCc, ...(options.cc?.trim() ? [options.cc] : [])];
+	const bcc = typed(options.bcc);
 	const message = new MailComposer({
 		...(from ? { from } : {}),
 		to: answer?.to ?? param('draftTo'),
@@ -180,7 +188,8 @@ export async function compose(
 		details: answer && {
 			inReplyTo: answer.inReplyTo,
 			to: answer.to,
-			cc: answer.cc,
+			cc: [...replyCc, ...extraCc],
+			...(bcc.length ? { bcc } : {}),
 			subject: answer.subject,
 			source: answer.source,
 		},

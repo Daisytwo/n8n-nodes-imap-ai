@@ -49,7 +49,7 @@ for (const example of readdirSync('examples').filter((x) => x.endsWith('.json'))
 		assert.ok(!n.credentials, 'Do not package credentials');
 		if (/^n8n-nodes-imap-/.test(n.type)) {
 			assert.ok(types.has(n.type), example + ' has an unknown IMAP type ' + n.type);
-			assert.equal(n.typeVersion, 2);
+			assert.equal(n.typeVersion, 3);
 			imapCount++;
 		}
 	}

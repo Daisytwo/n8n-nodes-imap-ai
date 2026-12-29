@@ -1,7 +1,9 @@
 import { invitations } from './sync';
+import { utcConverter } from './timezone';
 import { ICAL } from '../../vendor';
 import type { ImapFlow } from 'imapflow';
 import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
+import { missingMessage } from '../../helpers/errors';
 import { parts, Budget } from '../../helpers/parts';
 import { integer, jsonSafe } from '../../helpers/policy';
 
@@ -29,6 +31,7 @@ export function events(text: string, known?: number) {
 	const root = new ICAL.Component(ICAL.parse(text.replace(/^\uFEFF/, '')));
 	if (root.name !== 'vcalendar') throw new Error('Expected VCALENDAR');
 	const method = String(root.getFirstPropertyValue('method') || '').toUpperCase();
+	const inUtc = utcConverter(root);
 	return root.getAllSubcomponents('vevent').map((c) => {
 		const e = new ICAL.Event(c);
 		if (!e.uid) throw new Error('Missing calendar event UID');
@@ -40,6 +43,7 @@ export function events(text: string, known?: number) {
 			!cancelled && ['REQUEST', 'PUBLISH', ''].includes(method) && sequence > (known ?? 0);
 		const start = c.hasProperty('dtstart') ? e.startDate : undefined;
 		const end = start ? e.endDate : undefined;
+		const zoneOf = (name: string) => c.getFirstProperty(name)?.getFirstParameter('tzid');
 		return {
 			eventUid: e.uid,
 			summary: e.summary,
@@ -54,6 +58,8 @@ export function events(text: string, known?: number) {
 			rrule: c.getFirstPropertyValue('rrule')?.toString(),
 			start: start?.toString(),
 			end: end?.toString(),
+			startUtc: inUtc(start, zoneOf('dtstart')),
+			endUtc: inUtc(end, zoneOf(c.hasProperty('dtend') ? 'dtend' : 'dtstart')),
 			allDay: start?.isDate ?? false,
 			timezone:
 				c.getFirstProperty('dtstart')?.getParameter('tzid') ||
@@ -75,7 +81,7 @@ export async function calendar(
 	limit: number,
 ) {
 	const m = await client.fetchOne(String(uid), { bodyStructure: true }, { uid: true });
-	if (!m) throw new Error('Message unavailable');
+	if (!m) throw missingMessage(uid, mailbox);
 	const seq = ctx.getNodeParameter('knownSequence', index, -1);
 	const known = seq === -1 ? undefined : integer(seq, 'Known sequence', 0);
 	const attachments = parts(m.bodyStructure).filter(

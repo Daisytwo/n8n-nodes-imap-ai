@@ -5,7 +5,7 @@
       "id": "752ce8ee-3799-4901-bc37-80557218668e",
       "name": "New attachment",
       "type": "n8n-nodes-imap-agent.imapTrigger",
-      "typeVersion": 2,
+      "typeVersion": 3,
       "parameters": {
         "account": "imapApi",
         "mailboxes": "INBOX",
@@ -22,7 +22,7 @@
       "id": "5fb0e943-9501-486a-b265-e3b1195d290c",
       "name": "Download PDF files",
       "type": "n8n-nodes-imap-agent.imap",
-      "typeVersion": 2,
+      "typeVersion": 3,
       "parameters": {
         "resource": "download",
         "operation": "downloadAttachments",

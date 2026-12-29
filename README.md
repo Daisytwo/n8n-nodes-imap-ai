@@ -2,9 +2,11 @@
 
 [Deutsch](README.de.md) · [Examples](examples) · [Changelog](CHANGELOG.md)
 
-Search a mailbox, pass selected attachments to another node, or let an AI assistant read a short message preview. This self-hosted n8n package contains **IMAP (AI)** with 35 operations and **IMAP AI Trigger** with six event types.
+Search a mailbox, pass selected attachments to another node, or let an AI assistant read a short message preview. This self-hosted n8n package contains **IMAP (AI)** with 36 operations and **IMAP AI Trigger** with six event types.
 
-**Installation** · For version **1.3.2**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
+**Installation** · For version **1.4.0**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
+
+n8n has announced that it will only install unverified community packages on request. This package is one of them. Set the environment variable `N8N_UNVERIFIED_PACKAGES_ENABLED=true` so that installing and updating it keeps working.
 
 ## Start with a read-only workflow
 
@@ -16,14 +18,27 @@ Search a mailbox, pass selected attachments to another node, or let an AI assist
 
 ![Search for a PDF in n8n using a local GreenMail fixture](docs/search.png)
 
+## Node versions
+
+The node version is independent of the package version. Saved nodes keep their version and thereby their output. New nodes and all four examples use version 3. To use it in an existing workflow, add the node again.
+
+| | Versions 1 and 2 | Version 3 |
+| --- | --- | --- |
+| `headers` | Text, JSON as text or an object, depending on the output | Always text as in the message. Repeated headers such as Received are listed line by line. |
+| Images in `textHtml` | Embedded as data, which makes the output much larger | A reference such as `cid:logo` |
+| Embedded images, such as a logo in a signature | Count as attachments | Do not count as attachments for New Attachment, the attachment filters of the search and `hasAttachments` |
+| Get Thread | Searches the selected folder | Also searches the sent folder |
+
+The options **Embed Images in HTML**, **Ignore Embedded Images** and **Include Sent Folder** change the last three points for a single node.
+
 ## Upgrading from npm 0.4.0
 
-Back up workflows and credentials, then test the upgrade in a separate instance. Workflows using `n8n-nodes-imap-agent.imap`, `.imapTool` and `.imapTrigger` keep their type IDs, node version 1 and `imapApi` credentials. New nodes and all four examples use node version 2. Package versions and node versions are independent.
+Back up workflows and credentials, then test the upgrade in a separate instance. Workflows using `n8n-nodes-imap-agent.imap`, `.imapTool` and `.imapTrigger` keep their type IDs, node version 1 and `imapApi` credentials.
 
 - Version 1 keeps the `uids` field for move, copy, delete and flag operations. Lists and ascending ranges such as `1,3:5` and `10:*` resolve to existing messages before the write. The credential limit applies. Results retain `uids` as a string and `requestedCount` as a number or `null` for wildcards.
 - Version 1 triggers retain the folder, event selection, filters, manual sample and download options. The saved `lastUidNext` resumes processing when UIDVALIDITY matches. Check the original folder and account before activation. Flag and removal events now describe observed changes by UID and may lack transient server fields such as `seq`.
-- Version 1 attachment downloads filter by decoded size and parse the message within the credential budget. Version 2 streams selected parts. Test large files before upgrading.
-- If you tested a previous GitHub build under the repository name, reimport these examples or recreate those nodes as version 2. Check credentials and expressions before enabling the workflow.
+- Version 1 attachment downloads filter by decoded size and parse the message within the credential budget. From version 2 on, the node streams selected parts. Test large files before upgrading.
+- If you tested a previous GitHub build under the repository name, reimport these examples or add those nodes again. Check credentials and expressions before enabling the workflow.
 
 ### Permissions and behavior
 
@@ -40,9 +55,9 @@ Back up workflows and credentials, then test the upgrade in a separate instance.
 | --- | --- |
 | Password or Access Token | Create an IMAP API credential with host, user and port. Use implicit TLS on 993 or STARTTLS on 143. Use a provider-approved password or a pre-issued XOAUTH2 token. Replace manual tokens when they expire. |
 | Google OAuth2 | Register n8n's redirect URL with Google. Enter the client ID, secret and mailbox email, then connect. The credential requests offline access and the Gmail IMAP scope. |
-| Microsoft OAuth2 | Register the n8n redirect URL on a compatible Microsoft application. Enable delegated IMAP access and offline access, enter the client details and mailbox email, then connect. |
+| Microsoft OAuth2 | Register the n8n redirect URL on a compatible Microsoft application. Enable delegated IMAP access and offline access, enter the client details and mailbox email, then connect. If the application belongs to a single organization, enter its directory ID or domain under **Tenant**. Otherwise keep `common`. |
 
-The provider-specific types use n8n's OAuth2 storage. On an IMAP authentication rejection, the node asks n8n to refresh and retries once. Reconnect if consent has been revoked. In the credential dialog n8n may check OAuth authorization only. **Test Connection** verifies the actual IMAP connection.
+The provider-specific types use n8n's OAuth2 storage. On an IMAP authentication rejection, the node asks n8n to refresh and retries once. This requires n8n 1.119 or later. Reconnect if consent has been revoked. In the credential dialog n8n may check OAuth authorization only. **Test Connection** verifies the actual IMAP connection.
 
 | Access profile | Permitted operations |
 | --- | --- |
@@ -50,7 +65,7 @@ The provider-specific types use n8n's OAuth2 storage. On an IMAP authentication 
 | Assistant | Also move, copy, archive, restore, change flags and save drafts |
 | Full Access | Also move to Trash, append raw messages, manage folders and confirm permanent deletions |
 
-**Allowed Folders** takes one exact path per line. Blank permits all. Restrictions apply to source and destination, additional search folders, lists and the trigger. Rename and folder deletion require an unrestricted Full Access credential because they can affect descendants. Use separate credentials for different scopes. An Assistant can move mail to permitted folders, but not to the trash or a folder inside it. Restrict its destinations explicitly when needed.
+**Allowed Folders** takes one exact path per line. Blank permits all. Only the inbox can be written in upper or lower case. Restrictions apply to source and destination, additional search folders, lists and the trigger. Rename and folder deletion require an unrestricted Full Access credential because they can affect descendants. Use separate credentials for different scopes. An Assistant can move mail to permitted folders, but not to the trash or a folder inside it. Restrict its destinations explicitly when needed.
 
 ## Operations
 
@@ -67,29 +82,31 @@ Each group links to screenshots from the n8n editor with a test mailbox.
 
 ### Search and read
 
-Filters are combined with AND. **OR Criteria** accepts a JSON array such as `[{"from":"accounts@example.org"},{"subject":"Invoice"}]`. **NOT Criteria** accepts a single object such as `{"subject":"Reminder"}`. Nested groups accept server-side criteria only. Use separate top-level attachment filters for file names, MIME types and wildcards such as `image/*`.
+Filters are combined with AND. **OR Criteria** accepts a JSON array such as `[{"from":"accounts@example.org"},{"subject":"Invoice"}]`. **NOT Criteria** accepts a single object such as `{"subject":"Reminder"}`. Nested groups accept server-side criteria only. Use separate top-level attachment filters for file names, MIME types and wildcards such as `image/*`. **Ignore Embedded Images** decides whether they also match images inside the HTML text, such as a logo in a signature.
 
-**Since** is inclusive and **Before** is exclusive. **Last Days** includes today in UTC. IMAP searches use calendar days. **Additional Folders** takes one path per line. Single-folder results use UID order. Multi-folder results use IMAP internal dates. **Offset** starts at zero and is applied after attachment matching. A mailbox can change between pages. **Count** ignores pagination and returns a single total.
+**Since** is inclusive and **Before** is exclusive. **Last Days** includes today in UTC. IMAP searches use calendar days. **Additional Folders** takes one path per line. Single-folder results use UID order. Multi-folder results use IMAP internal dates. **Offset** starts at zero and is applied after attachment matching. A mailbox can change between pages. **Count** ignores pagination and returns a single total. A message that is moved or deleted after the search is left out of the output.
 
-**Get Thread** uses the message's Message-ID, In-Reply-To and References headers (up to 20 identifiers). Missing references can split a conversation. Header searches use the server's substring matching. Use the returned IDs to verify membership for sensitive workflows.
+**Get Thread** uses the message's Message-ID, In-Reply-To and References headers (up to 20 identifiers). Missing references can split a conversation. Header searches use the server's substring matching. Use the returned IDs to verify membership for sensitive workflows. **Include Sent Folder** also finds your own replies if the server marks its sent folder and the credential permits it.
 
 | Output format | Data |
 | --- | --- |
 | Standard | Envelope for Search, parsed body for Get. Headers can be fetched independently. |
-| AI Compact | Addresses, subject, flags summarized as unread, attachment metadata and a preview. Prefers plain text, then converts HTML. Defaults to 500 characters. |
-| Metadata Only | Envelope, flags, folder identity and MIME metadata without message source |
+| AI Compact | Addresses, subject, flags summarized as unread, attachment metadata and a preview. Prefers plain text, then converts HTML. Defaults to 500 characters. Of a long text, only as much as needed is loaded. |
+| Metadata Only | Envelope, flags, folder identity and MIME metadata without message source. `attachments` lists the number `part` of each file, and `embedded: true` for images inside the HTML text. |
 | Full | Parsed body, headers and attachment binaries |
 | Raw EML | Original message in binary field `data` |
 
-**Links in HTML Text** controls how HTML becomes text when the sender included no plain text. The default keeps every address. **Keep Links Only** drops image addresses, **Remove All Links** drops link targets too. Both keep the wording, put a space between table cells and no longer turn headings into capitals. They also return text for HTML messages with inline images. A plain text part from the sender is never changed.
+**Links in HTML Text** controls how HTML becomes text when the sender included no plain text. The default keeps every address. **Keep Links Only** drops image addresses, **Remove All Links** drops link targets too. Both keep the wording, put a space between table cells and no longer turn headings into capitals. A plain text part from the sender is never changed, unless it is blank. Then the HTML is converted.
 
-**Remove Quotes** drops lines starting with `>` and everything below the introduction of a previous message, as Gmail, Thunderbird and Outlook write it in English and German. A message that starts with the header lines of Outlook is kept as forwarded content. Quote and signature removal are heuristics. Text cleanup drops the original HTML. Standard body parsing and Full load complete messages. AI Compact downloads the selected text part and skips separate attachment parts. Download Attachments streams matching parts to binary fields `attachment_0`, `attachment_1` and so on. Actual storage depends on n8n's binary mode. An oversized download fails the item. MIME structure sizes may reflect encoded bytes. Named inline parts and calendar parts are included.
+If the HTML is extremely large or deeply nested, the node returns its text without layout. This way a hostile message cannot crash n8n.
+
+**Remove Quotes** drops lines starting with `>` and everything below the introduction of a previous message, as Gmail, Thunderbird and Outlook write it in English and German. A message that starts with the header lines of Outlook is kept as forwarded content. Quote and signature removal are heuristics. Text cleanup drops the original HTML if the message has any text. Standard body parsing and Full load complete messages. AI Compact downloads the selected text part and skips separate attachment parts. Download Attachments streams matching parts to binary fields `attachment_0`, `attachment_1` and so on. **Part Number** selects them by their `part`, separated by commas. Actual storage depends on n8n's binary mode. An oversized download fails the item. MIME structure sizes may reflect encoded bytes. Named inline parts and calendar parts are included.
 
 [See a compact result](docs/compact.png)
 
 ### Sender check and unsubscribe link
 
-Both are available under **Options** of the read operations and of the version 2 trigger. They only need the headers, so the trigger also returns them for messages above the size limit.
+Both are available under **Options** of the read operations and of the trigger from node version 2 on. They only need the headers, so the trigger also returns them for messages above the size limit.
 
 **Include Sender Check** adds `senderCheck` with the results your mail server noted when it received the message:
 
@@ -105,11 +122,13 @@ Both are available under **Options** of the read operations and of the version 2
 
 ### Writes and retries
 
-Use comma-separated UIDs from one folder for bulk operations. Include Expected UIDVALIDITY for messages selected earlier. Leave the special folder blank for server discovery or pick an explicit destination. Restore defaults to INBOX.
+Use comma-separated UIDs from one folder for bulk operations. Include Expected UIDVALIDITY for messages selected earlier. Leave the special folder blank for server discovery or pick an explicit destination. In Gmail, **Archive** moves to All Mail. Restore defaults to INBOX.
 
 **Create Missing Folder** on Move, Bulk Move and Copy creates the target folder if it does not exist. Use an expression in **Target Folder** for a new name. Creating a folder requires Full Access, and **Allowed Folders** still applies. With an Assistant credential the option works for existing folders only. The output contains `folderCreated`. Executions that run in parallel can use the same new folder.
 
-Save Draft and Save Reply Draft use APPEND with the Draft flag. They send no email.
+Save Draft and Save Reply Draft use APPEND with the Draft flag. They send no email, and the drafts count as read.
+
+After a refused login, the node does not try again for the remaining items, even with **Continue on Fail**. It reports the error for each of them. This keeps the provider from locking the account.
 
 The node checks UID existence before writes and reads back flags after changes. Permanent deletion requires UIDPLUS. A server without MOVE must support UIDPLUS and confirm the copy before the source is removed. Copy can return `status: "unconfirmed"` without a UID mapping. Check the destination before retrying. Multi-step operations may partially succeed. A removal confirms absence from the selected folder, not erasure across a provider's store.
 
@@ -121,6 +140,7 @@ The node checks UID existence before writes and reads back flags after changes. 
 - **Reply to All** adds the other recipients as Cc. Your own address is left out if it is the user of the credential or set as **From**. Set **From** when you use an alias.
 - **Quote Original Message** adds the original text below yours and is on by default. HTML messages are quoted as text, without pictures or markup.
 - **Options** add From, Cc, Bcc, attachments from input binary fields and an HTML body. They also apply to **Save Draft**.
+- The output lists all recipients of the draft in `to`, `cc` and `bcc`.
 
 The original message stays unchanged and is not marked as answered, because nothing has been sent yet. Attachments of the original are not copied.
 
@@ -128,25 +148,30 @@ The original message stays unchanged and is not marked as answered, because noth
 
 **Node version 1 triggers** · When fetching bodies, headers or attachments exceeds the message limit, the trigger emits metadata with `contentSkipped: true`, `skipReason: "sizeLimitExceeded"` and `maxBytes`. Check `{{ $json.contentSkipped === true }}` in an IF node before processing content. Later messages continue normally. Connection failures still trigger a retry.
 
-**Calendar invitations** · Parsing uses the MIME part's declared charset and defaults to UTF-8, also when the server reports US-ASCII for a part that declares none. Unsupported or invalid encodings stop parsing that invitation. **Extract ICS** preserves the original bytes.
+**Calendar invitations** · Parsing uses the MIME part's declared charset and defaults to UTF-8, also when the server reports US-ASCII for a part that declares none. Unsupported or invalid encodings stop parsing that invitation. **Extract ICS** preserves the original bytes. `start` and `end` are local times in the zone given as `timezone`. `startUtc` and `endUtc` are the same moments in UTC, also for the zone names of Outlook such as "W. Europe Standard Time". They are missing for all-day events and for times without a zone.
 
 [IMAP AI Trigger](docs/trigger.png) watches one or more exact folder paths, with a connection per folder. Choose **New Email**, **New Unread Email**, **New Attachment**, **Email Deleted**, **Flags Changed** or **Mailbox Changed**. Outputs contain a UID and folder identity. Use Get or Download for payloads, or add the message under **Options**.
 
-| Trigger option (node version 2) | Effect |
+| Trigger option (from node version 2 on) | Effect |
 | --- | --- |
 | Include Body | Adds text, HTML, recipients and date to each new message. Reading does not mark it as read. |
-| Include Headers | Adds all message headers, also without the body |
+| Include Headers | Adds all message headers. Without Include Body, the trigger does not download the whole message for them. |
 | Include Sender Check, Include Unsubscribe Link | See [sender check and unsubscribe link](#sender-check-and-unsubscribe-link) |
 | Links in HTML Text | See [output formats](#search-and-read) |
+| Embed Images in HTML, Ignore Embedded Images | See [node versions](#node-versions). The second one applies to New Attachment. |
 | One Execution per Item | Starts a separate execution for every message or change. Without it, messages that arrive together share one execution. |
 
-**Filters** start the workflow only for matching new messages. **From Contains**, **Recipient Contains** (To and Cc) and **Subject Contains** take one value per line, and any of them is enough. If you add more than one field, all of them must match. Case does not matter. Skipped messages are not downloaded and are not reported later if you change the filter. Filters apply to New Email, New Unread Email and New Attachment.
+**Filters** start the workflow only for matching new messages. **From Contains**, **Recipient Contains** (To and Cc) and **Subject Contains** take one value per line, and any of them is enough. If you add more than one field, all of them must match. Case does not matter. Skipped messages are not downloaded and are not reported later if you change the filter. If you change it while the workflow is inactive, messages that arrive in the meantime are only reported if they match the old and the new filter. Filters apply to New Email, New Unread Email and New Attachment.
 
-All options and filters are off by default, so existing triggers keep their output. Separate executions can run in parallel. Make steps such as creating a folder safe to repeat, and limit concurrency in n8n if a backlog could start many at once.
+Separate executions can run in parallel. Make steps such as creating a folder safe to repeat, and limit concurrency in n8n if a backlog could start many at once.
 
-A message above the credential's size limit arrives with its metadata, `contentSkipped: true` and `skipReason: "sizeLimitExceeded"`. If reading one message fails five times in a row, it arrives with `skipReason: "unreadable"` so that later messages are not held back. Check `{{ $json.contentSkipped === true }}` before processing content.
+A message above the credential's size limit arrives with its metadata, `contentSkipped: true` and `skipReason: "sizeLimitExceeded"`. The headers are included nevertheless if you selected them. If the server fails to deliver a message five times in a row, it arrives after about a minute with `skipReason: "unreadable"` so that later messages are not held back. If there is a filter and even the sender and subject are missing, it only appears in the log. `skipReason: "removed"` means that the message had already been moved or deleted. Check `{{ $json.contentSkipped === true }}` before processing content.
 
-IDLE wakes the watcher on changes and the periodic check catches missed notifications. Polling uses only the configured interval. Transient failures reconnect with backoff. On first activation and after a UIDVALIDITY change, the watcher baselines existing messages. Deleted, Flags Changed and Mailbox Changed compare snapshots, so their cost scales with folder size and intermediate changes may be coalesced.
+IDLE wakes the watcher on changes and the periodic check catches missed notifications. Polling uses only the configured interval. Transient failures reconnect with backoff.
+
+If an outage lasts longer than five minutes, or if the server refuses the login three times, the trigger saves one failed execution, which also starts your error workflow. The workflow stays active and catches up on new messages once the connection is back. After a refused login it waits up to 30 minutes before the next attempt. Before n8n 2.7, n8n restarts the workflow itself after the third refused login, and other outages only appear in the log.
+
+On first activation and after a UIDVALIDITY change, the watcher baselines existing messages. Deleted, Flags Changed and Mailbox Changed compare snapshots, so their cost scales with folder size and intermediate changes may be coalesced.
 
 The active workflow stores cursors in n8n node static data. Manual tests start fresh. Persistence depends on n8n saving the workflow state after successful execution. For downstream processing use an idempotency key such as account, folder, UIDVALIDITY and UID. Include the event and flag state when processing changes.
 
@@ -162,7 +187,7 @@ The example workflows are inactive. Document upload is also disabled. The red cr
 
 ## Calendar approval workflow
 
-Install `n8n-nodes-imap-agent@1.3.2` and [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0) in the same self-hosted n8n test instance and restart n8n.
+Install `n8n-nodes-imap-agent@1.4.0` and [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0) in the same self-hosted n8n test instance and restart n8n.
 
 1. Import [calendar.json](examples/calendar.json). Choose read-only IMAP credentials on the trigger and calendar reader. Use a test folder and a message arriving after activation.
 2. Select the same writable target calendar and credentials on both CalDAV nodes. Enable **Dry Run** on **Apply Approved Change** to rehearse with no writes, then disable it when ready. Set the workflow time zone for all-day and floating dates.
@@ -188,7 +213,7 @@ npm run check:package
 npm pack
 ```
 
-The build bundles all third-party libraries into `dist/nodes/Imap/vendor.js`. Import libraries only through `nodes/Imap/vendor.ts` and list them under `devDependencies`. The package check rejects runtime dependencies.
+The build bundles all third-party libraries into `dist/nodes/Imap/vendor.js`. Import libraries only through `nodes/Imap/vendor.ts` and list them under `devDependencies`. The package check rejects runtime dependencies. `npm run check:audit` looks for known vulnerabilities in the bundled libraries, and a workflow repeats this every week.
 
 Install the resulting tarball into the `nodes` directory in a disposable self-hosted n8n user folder and restart n8n. Use the same Node.js runtime as the target instance. The CI matrix builds against 1.x and 2.x versions of n8n-workflow.
 

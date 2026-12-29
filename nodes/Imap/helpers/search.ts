@@ -23,6 +23,7 @@ export interface Filters {
 	hasAttachment?: boolean;
 	filename?: string;
 	mimeType?: string;
+	ignoreEmbedded?: boolean;
 	or?: string;
 	not?: string;
 }

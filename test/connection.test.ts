@@ -21,6 +21,7 @@ vi.mock('imapflow', async () => {
 			async mailboxOpen() {
 				return this.mailbox;
 			}
+			async noop() {}
 			async search() {
 				return [1, 2];
 			}
@@ -109,6 +110,31 @@ it('links failures and successes and reuses a single connection', async () => {
 	expect(rows[1].json.count).toBe(2);
 	expect(mock.instances).toHaveLength(1);
 	expect(mock.instances[0].usable).toBe(false);
+});
+it('tries a refused login once for all items and reconnects after an interruption', async () => {
+	const items = (count: number) => ({
+		...context(),
+		getInputData: () => Array.from({ length: count }, () => ({})),
+		continueOnFail: () => true,
+		getNodeParameter: (k: string, _i: number, d: unknown) =>
+			({ resource: 'email', operation: 'count' })[k] ?? d,
+	});
+	mock.connect.mockRejectedValue({ authenticationFailed: true });
+	const [refused] = await new Imap().execute.call(items(5) as any);
+	expect(refused).toHaveLength(5);
+	expect(refused.every(({ json }) => /authentication failed/.test(String(json.error)))).toBe(true);
+	expect(mock.connect).toHaveBeenCalledOnce();
+
+	mock.connect.mockReset();
+	mock.connect.mockImplementationOnce(() => {
+		mock.instances.at(-1).search = async function () {
+			this.close();
+			throw new Error('Connection lost');
+		};
+	});
+	const [rows] = await new Imap().execute.call(items(3) as any);
+	expect(rows.map(({ json }) => json.error ?? json.count)).toEqual(['Connection lost', 2, 2]);
+	expect(mock.connect).toHaveBeenCalledTimes(2);
 });
 it('preserves the published continue-on-fail context and item link without message contents', async () => {
 	const params = {

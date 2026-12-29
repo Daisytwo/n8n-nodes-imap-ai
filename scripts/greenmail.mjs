@@ -38,7 +38,7 @@ const credentials = {
 const node = new Imap();
 const common = {
 	getCredentials: async () => credentials,
-	getNode: () => ({ name: 'Test', parameters: {} }),
+	getNode: () => ({ name: 'Test', parameters: {}, typeVersion: 3 }),
 	getTimezone: () => 'Europe/Berlin',
 	helpers: {
 		prepareBinaryData: async (data, fileName, mimeType) => ({
@@ -49,7 +49,7 @@ const common = {
 	},
 	logger: console,
 };
-async function run(operation, params = {}, resource = 'email', typeVersion = 2) {
+async function run(operation, params = {}, resource = 'email', typeVersion = 3) {
 	const rows = [params].flat().map((x) => ({ resource, operation, mailbox: 'INBOX', ...x }));
 	const [items] = await node.execute.call({
 		...common,
@@ -278,6 +278,68 @@ try {
 	assert.equal(reply.json.bcc[0].address, 'hidden@example.org');
 	assert.match(reply.json.textPlain, /^Grüße\n\n2027-01-01 \d\d:00, demo@localhost:\n> Hello/);
 	console.log('Reply draft passed');
+
+	// What differs in version 3, on top of the checks that both versions share.
+	const both = [
+		'Content-Type: multipart/mixed; boundary="mm"',
+		'',
+		'--mm',
+		'Content-Type: multipart/related; boundary="rr"',
+		'',
+		'--rr',
+		'Content-Type: text/html; charset=utf-8',
+		'',
+		'<p>Grüße</p><img src="cid:logo">',
+		'--rr',
+		'Content-Type: image/png; name="logo.png"',
+		'Content-Disposition: inline; filename="logo.png"',
+		'Content-ID: <logo>',
+		'Content-Transfer-Encoding: base64',
+		'',
+		'iVBORw0KGgo=',
+		'--rr--',
+		'--mm',
+		'Content-Type: application/pdf; name="offer.pdf"',
+		'Content-Disposition: attachment; filename="offer.pdf"',
+		'Content-Transfer-Encoding: base64',
+		'',
+		'JVBERi0=',
+		'--mm--',
+	].join('\r\n');
+	const offer = (await one('append', { rawMessage: email('Offer', both) })).json.uid;
+	for (const typeVersion of [2, 3]) {
+		const current = typeVersion === 3;
+		const get = (options) => one('get', { uid: offer, options }, 'email', typeVersion);
+		const { json } = await get({ includeHeaders: true });
+		assert.match(json.textPlain, /^Grüße/);
+		assert.match(json.textHtml, current ? /src="cid:logo"/ : /src="data:image\/png;base64,/);
+		assert.equal(/^demo@localhost$/.test(json.headers.from), current);
+		assert.deepEqual(
+			json.attachments.map(({ part, embedded = false }) => [part, embedded]),
+			[
+				['1.2', true],
+				['2', false],
+			],
+		);
+		assert.match((await get({ format: 'compact' })).json.preview, /^Grüße/);
+	}
+	const byNumber = { uid: offer, attachmentFilter: { part: '2' } };
+	const selected = await one('downloadAttachments', byNumber, 'download');
+	assert.deepEqual(
+		selected.json.attachments.map((x) => x.filename),
+		['offer.pdf'],
+	);
+	assert.equal(selected.binary.attachment_0.data.toString(), '%PDF-');
+	await run('create', { mailboxName: 'Sent' }, 'mailbox');
+	const own = 'In-Reply-To: <Offer@localhost>\r\nReferences: <Offer@localhost>\r\n\r\nThanks';
+	await one('append', { rawMessage: email('Own', own), mailbox: 'Sent' });
+	const conversation = async (typeVersion) =>
+		(await run('getThread', { uid: offer }, 'email', typeVersion)).map((x) => x.json.subject);
+	assert.deepEqual((await conversation(3)).sort(), ['Offer', 'Own']);
+	assert.deepEqual(await conversation(2), ['Offer']);
+	await assert.rejects(() => run('search', { mailbox: 'Missing' }), /Folder not found: "Missing"/);
+	await one('trash', { uid: offer, targetFolder: 'Trash' });
+	console.log('Version 3 passed');
 
 	const newsletter = (
 		await one('append', {

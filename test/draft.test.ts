@@ -1,5 +1,4 @@
 import { it, expect, vi, describe } from 'vitest';
-import { Readable } from 'node:stream';
 import { simpleParser } from 'mailparser';
 import type { IExecuteFunctions } from 'n8n-workflow';
 import type { ImapFlow } from 'imapflow';
@@ -58,9 +57,10 @@ async function save(
 					),
 				},
 		),
-		download: vi.fn(async () => ({
-			content: Readable.from([Buffer.from(mail.text ?? 'Hallo,\r\n\r\n> früher\r\nGruß')]),
-		})),
+		fetch: vi.fn(async function* () {
+			const text = Buffer.from(mail.text ?? 'Hallo,\r\n\r\n> früher\r\nGruß');
+			yield { uid: 7, bodyParts: new Map([['1', text]]) };
+		}),
 	};
 	const ctx = {
 		getNode: () => ({ name: 'Test', typeVersion: 2 }),
@@ -93,7 +93,7 @@ async function save(
 describe('reply drafts', () => {
 	it('answers the sender in the same conversation and quotes the text', async () => {
 		const r = await save('replyDraft');
-		expect([r.folder, r.flags]).toEqual(['Entwürfe', ['\\Draft']]);
+		expect([r.folder, r.flags]).toEqual(['Entwürfe', ['\\Draft', '\\Seen']]);
 		expect(r.list('to')).toEqual(['anna@example.org']);
 		expect(r.list('cc')).toEqual([]);
 		expect(r.list('from')).toEqual([]);
@@ -141,6 +141,24 @@ describe('reply drafts', () => {
 		expect(r.list('to')).toEqual(['anna@example.org']);
 		expect(r.list('cc')).toEqual(['ben@example.org', 'cleo@example.org', 'dora@example.org']);
 	});
+	it('returns all copies of the draft once, including those that were typed', async () => {
+		const cc =
+			'BEN@example.org, "Dora, Büro" <dora@example.org>, Team: eva@example.org, tom@example.org;';
+		const draftOptions = { cc, bcc: 'Archiv <archive@example.org>' };
+		const { json, list } = await save('replyDraft', { replyAll: true, draftOptions });
+		const addresses = [
+			'cleo@example.org',
+			'BEN@example.org',
+			'dora@example.org',
+			'eva@example.org',
+			'tom@example.org',
+		];
+		expect((json.cc as any[]).map(({ address }) => address)).toEqual(addresses);
+		expect(json.cc).toContainEqual({ name: 'Dora, Büro', address: 'dora@example.org' });
+		expect(json.bcc).toEqual([{ name: 'Archiv', address: 'archive@example.org' }]);
+		expect(list('bcc')).toEqual(['archive@example.org']);
+		expect((await save('replyDraft')).json).not.toHaveProperty('bcc');
+	});
 	it('leaves out an alias that is set as sender', async () => {
 		const r = await save('replyDraft', {
 			replyAll: true,
@@ -177,7 +195,7 @@ describe('reply drafts', () => {
 	it('can leave out the quote without downloading the message', async () => {
 		const r = await save('replyDraft', { quoteOriginal: false });
 		expect(r.parsed.text?.trim()).toBe('Danke, passt.');
-		expect(r.client.download).not.toHaveBeenCalled();
+		expect(r.client.fetch).not.toHaveBeenCalled();
 	});
 	it('quotes HTML messages as text in plain and HTML drafts', async () => {
 		const r = await save(
@@ -198,7 +216,9 @@ describe('reply drafts', () => {
 		expect(r.parsed.text).toMatch(/^Hallo Anna\n\n2026-12-16 13:36, .*:\n> 1 < 2\n/);
 	});
 	it('refuses a missing message, a message without sender and a stale UID', async () => {
-		await expect(save('replyDraft', {}, { missing: true })).rejects.toThrow('not found');
+		await expect(save('replyDraft', {}, { missing: true })).rejects.toThrow(
+			'No message with UID 7',
+		);
 		await expect(save('replyDraft', {}, { envelope: { from: [], replyTo: [] } })).rejects.toThrow(
 			'no address',
 		);

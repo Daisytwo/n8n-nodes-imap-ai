@@ -2,9 +2,11 @@
 
 [English](README.md) · [Beispielworkflows](examples) · [Änderungen](CHANGELOG.md)
 
-Das Paket enthält **IMAP (AI)** mit 35 Operationen und den **IMAP AI Trigger** mit sechs Ereignissen. Du kannst damit Postfächer durchsuchen, ausgewählte Dateien verarbeiten und Termine aus Einladungen lesen.
+Das Paket enthält **IMAP (AI)** mit 36 Operationen und den **IMAP AI Trigger** mit sechs Ereignissen. Du kannst damit Postfächer durchsuchen, ausgewählte Dateien verarbeiten und Termine aus Einladungen lesen.
 
-**Installation** · Für Version **1.3.2** gib in n8n unter **Einstellungen → Community Nodes** den Paketnamen [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) ein. Das GitHub-Repository heißt `n8n-nodes-imap-ai`. Wenn du bereits Version 0.4.0 verwendest, lies vor dem Update die [Hinweise zum Umstieg](#umstieg-von-npm-040).
+**Installation** · Für Version **1.4.0** gib in n8n unter **Einstellungen → Community Nodes** den Paketnamen [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) ein. Das GitHub-Repository heißt `n8n-nodes-imap-ai`. Wenn du bereits Version 0.4.0 verwendest, lies vor dem Update die [Hinweise zum Umstieg](#umstieg-von-npm-040).
+
+n8n kündigt an, nicht verifizierte Community-Pakete künftig nur noch auf Wunsch zu installieren. Dieses Paket gehört dazu. Setze deshalb die Umgebungsvariable `N8N_UNVERIFIED_PACKAGES_ENABLED=true`, damit Installation und Updates weiter funktionieren.
 
 ## Einstieg
 
@@ -16,14 +18,27 @@ Das Paket enthält **IMAP (AI)** mit 35 Operationen und den **IMAP AI Trigger** 
 
 ![Rechnungssuche mit Testdaten aus GreenMail](docs/search.png)
 
+## Node-Versionen
+
+Die Node-Version ist unabhängig von der Paketversion. Gespeicherte Nodes behalten ihre Version und damit ihre Ausgabe. Neue Nodes und die vier Beispiele verwenden Version 3. Um sie in einem bestehenden Workflow zu nutzen, füge die Node neu ein.
+
+| | Version 1 und 2 | Version 3 |
+| --- | --- | --- |
+| `headers` | Je nach Ausgabe Text, JSON als Text oder Objekt | Immer Text wie in der Mail. Mehrfach vorhandene Kopfzeilen wie Received stehen untereinander. |
+| Bilder in `textHtml` | Als Daten eingebettet, was die Ausgabe stark vergrößert | Als Verweis wie `cid:logo` |
+| Eingebettete Bilder, etwa ein Logo in der Signatur | Zählen als Anhang | Zählen nicht als Anhang, bei New Attachment, den Anhangfiltern der Suche und `hasAttachments` |
+| Get Thread | Sucht im gewählten Ordner | Sucht auch im Gesendet-Ordner |
+
+Mit den Optionen **Embed Images in HTML**, **Ignore Embedded Images** und **Include Sent Folder** änderst du die letzten drei Punkte für jede Node einzeln.
+
 ## Umstieg von npm 0.4.0
 
-Sichere deine Workflows und Zugangsdaten vor dem Update und teste es in einer separaten Instanz. Gespeicherte Nodes mit den Typen `n8n-nodes-imap-agent.imap`, `.imapTool` und `.imapTrigger` behalten ihre Kennungen, die Node-Version 1 und die Zugangsdaten vom Typ `imapApi`. Neue Nodes und die vier Beispiele verwenden Node-Version 2. Die Node-Version ist unabhängig von der Paketversion.
+Sichere deine Workflows und Zugangsdaten vor dem Update und teste es in einer separaten Instanz. Gespeicherte Nodes mit den Typen `n8n-nodes-imap-agent.imap`, `.imapTool` und `.imapTrigger` behalten ihre Kennungen, die Node-Version 1 und die Zugangsdaten vom Typ `imapApi`.
 
 - Beim Verschieben, Kopieren, Löschen und Markieren bleibt in Version 1 das Feld `uids` erhalten. Listen und aufsteigende Bereiche wie `1,3:5` und `10:*` werden vor dem Schreiben auf vorhandene Nachrichten begrenzt. Es gilt das Limit des Kontos. Die Ausgabe enthält `uids` als Text und `requestedCount` als Zahl oder bei Sternchen als `null`.
 - Trigger der Version 1 behalten Ordner, Ereignisauswahl, Filter, manuelle Stichprobe und Downloadoptionen. Bei gleicher UIDVALIDITY setzt der Trigger ab dem gespeicherten Wert `lastUidNext` fort. Prüfe vor der Aktivierung, ob Konto und Ordner noch stimmen. Änderungen an Markierungen und Löschungen werden anhand der UID erkannt. Kurzlebige Serverfelder wie `seq` können entfallen.
-- Bei Anhängen prüft Version 1 die dekodierte Dateigröße und liest die gesamte Nachricht bis zum Limit des Kontos. Version 2 überträgt ausgewählte Teile als Stream. Teste große Dateien vor dem Umstieg.
-- Falls du einen früheren GitHub-Teststand unter dem Repository-Namen installiert hast, importiere die neuen Beispiele oder erstelle die betroffenen Nodes in Version 2 neu. Prüfe die Zugangsdaten und Ausdrücke vor der Aktivierung.
+- Bei Anhängen prüft Version 1 die dekodierte Dateigröße und liest die gesamte Nachricht bis zum Limit des Kontos. Ab Version 2 überträgt die Node ausgewählte Teile als Stream. Teste große Dateien vor dem Umstieg.
+- Falls du einen früheren GitHub-Teststand unter dem Repository-Namen installiert hast, importiere die neuen Beispiele oder füge die betroffenen Nodes neu ein. Prüfe die Zugangsdaten und Ausdrücke vor der Aktivierung.
 
 ### Berechtigungen und Verhalten
 
@@ -38,7 +53,9 @@ Sichere deine Workflows und Zugangsdaten vor dem Update und teste es in einer se
 
 **IMAP API** verwendet Host, Benutzername und Passwort oder ein manuell ausgestelltes XOAUTH2-Token. Üblich sind Port 993 mit implizitem TLS oder Port 143 mit STARTTLS. Manuell hinterlegte Tokens musst du nach Ablauf ersetzen.
 
-Für **Google OAuth2** und **Microsoft OAuth2** registrierst du die in n8n angezeigte Weiterleitungsadresse beim Anbieter. Trage Client-ID, Client-Secret und die E-Mail-Adresse ein und verbinde das Konto. Die Anwendung benötigt IMAP-Zugriff und Offlinezugriff. Wenn die IMAP-Anmeldung abgelehnt wird, fordert die Node über n8n einmal ein neues Token an und versucht die Anmeldung erneut. Prüfe die IMAP-Verbindung zusätzlich mit **Test Connection**.
+Für **Google OAuth2** und **Microsoft OAuth2** registrierst du die in n8n angezeigte Weiterleitungsadresse beim Anbieter. Trage Client-ID, Client-Secret und die E-Mail-Adresse ein und verbinde das Konto. Die Anwendung benötigt IMAP-Zugriff und Offlinezugriff. Wenn die IMAP-Anmeldung abgelehnt wird, fordert die Node über n8n einmal ein neues Token an und versucht die Anmeldung erneut. Das ist ab n8n 1.119 möglich. Prüfe die IMAP-Verbindung zusätzlich mit **Test Connection**.
+
+Gilt deine Anwendung bei Microsoft nur für eine Organisation, trage unter **Tenant** deren Verzeichnis-ID oder Domain ein. Sonst bleibt dort `common`.
 
 | Profil | Rechte |
 | --- | --- |
@@ -46,7 +63,7 @@ Für **Google OAuth2** und **Microsoft OAuth2** registrierst du die in n8n angez
 | Assistant | Zusätzlich verschieben, kopieren, archivieren, wiederherstellen, markieren und Entwürfe speichern |
 | Full Access | Zusätzlich Papierkorb, Rohdaten anhängen, Ordner verwalten und endgültig löschen |
 
-Bei **Allowed Folders** kommt ein vollständiger Pfad in jede Zeile. Leer bedeutet alle Ordner. Die Liste gilt auch für Ziele, Mehrordnersuche und Trigger. Bei beschränkter Ordnerauswahl sind Umbenennen und Löschen von Ordnern gesperrt, da diese Vorgänge Unterordner betreffen können. Für unterschiedliche Aufgaben kannst du getrennte Zugangsdaten mit eigenen Rechten anlegen.
+Bei **Allowed Folders** kommt ein vollständiger Pfad in jede Zeile. Leer bedeutet alle Ordner. Nur beim Posteingang spielt die Groß- und Kleinschreibung keine Rolle. Die Liste gilt auch für Ziele, Mehrordnersuche und Trigger. Bei beschränkter Ordnerauswahl sind Umbenennen und Löschen von Ordnern gesperrt, da diese Vorgänge Unterordner betreffen können. Für unterschiedliche Aufgaben kannst du getrennte Zugangsdaten mit eigenen Rechten anlegen.
 
 ## Funktionen mit Screenshots
 
@@ -61,21 +78,23 @@ Bei **Allowed Folders** kommt ein vollständiger Pfad in jede Zeile. Leer bedeut
 
 ### Suche und Ausgabe
 
-Die Felder werden mit UND verknüpft. Für **OR Criteria** verwende zum Beispiel `[{"from":"buchhaltung@example.org"},{"subject":"Rechnung"}]`. Mit **NOT Criteria** kannst du etwa `{"subject":"Mahnung"}` ausschließen. Diese Untergruppen unterstützen serverseitige Suchkriterien. Dateiname und MIME-Typ gelten auf oberster Ebene gemeinsam für denselben Anhang. Wildcards wie `image/*` sind möglich.
+Die Felder werden mit UND verknüpft. Für **OR Criteria** verwende zum Beispiel `[{"from":"buchhaltung@example.org"},{"subject":"Rechnung"}]`. Mit **NOT Criteria** kannst du etwa `{"subject":"Mahnung"}` ausschließen. Diese Untergruppen unterstützen serverseitige Suchkriterien. Dateiname und MIME-Typ gelten auf oberster Ebene gemeinsam für denselben Anhang. Wildcards wie `image/*` sind möglich. Ob dabei auch Bilder im HTML-Text zählen, etwa ein Logo in der Signatur, legt **Ignore Embedded Images** fest.
 
-**Since** schließt den Starttag ein, **Before** den Endtag aus. Verwende `YYYY-MM-DD`. **Last Days** zählt den heutigen UTC-Kalendertag mit. Bei **Additional Folders** steht je ein zusätzlicher Pfad pro Zeile. In einem Ordner sortiert die Node nach UID, über mehrere Ordner nach internem Datum. **Offset** beginnt bei null und wird nach dem Anhangfilter angewendet. Zwischen Seiten können sich Treffer ändern. **Count** liefert die Gesamtzahl.
+**Since** schließt den Starttag ein, **Before** den Endtag aus. Verwende `YYYY-MM-DD`. **Last Days** zählt den heutigen UTC-Kalendertag mit. Bei **Additional Folders** steht je ein zusätzlicher Pfad pro Zeile. In einem Ordner sortiert die Node nach UID, über mehrere Ordner nach internem Datum. **Offset** beginnt bei null und wird nach dem Anhangfilter angewendet. Zwischen Seiten können sich Treffer ändern. **Count** liefert die Gesamtzahl. Wird eine Nachricht nach der Suche verschoben oder gelöscht, fehlt sie in der Ausgabe.
 
-**Get Thread** sucht bis zu 20 Kennungen aus Message-ID, In-Reply-To und References in den Mailheadern. Fehlende Verweise oder Teiltreffer können zu unvollständigen oder zusätzlichen Ergebnissen führen.
+**Get Thread** sucht bis zu 20 Kennungen aus Message-ID, In-Reply-To und References in den Mailheadern. Fehlende Verweise oder Teiltreffer können zu unvollständigen oder zusätzlichen Ergebnissen führen. **Include Sent Folder** findet auch deine eigenen Antworten, wenn der Server den Gesendet-Ordner kennzeichnet und die Zugangsdaten ihn erlauben.
 
 - **Standard** liefert bei der Suche Metadaten und bei Get den Inhalt. Header sind unabhängig vom Nachrichtentext abrufbar.
-- [AI Compact](docs/compact.png) bevorzugt Klartext und wandelt ersatzweise HTML um. Die Vorschau umfasst standardmäßig 500 Zeichen. Separate Anhänge bleiben auf dem Server.
-- **Metadata Only** liefert Metadaten einschließlich Dateiinformationen.
+- [AI Compact](docs/compact.png) bevorzugt Klartext und wandelt ersatzweise HTML um. Die Vorschau umfasst standardmäßig 500 Zeichen. Lange Texte werden nur so weit geladen wie nötig, separate Anhänge bleiben auf dem Server.
+- **Metadata Only** liefert Metadaten einschließlich Dateiinformationen. In `attachments` steht je Datei die Nummer `part`. Bilder im HTML-Text tragen `embedded: true`.
 - **Full** lädt die vollständige Nachricht und gibt die Anhänge als Binärdaten aus.
 - **Raw EML** liefert die Originalnachricht im Binärfeld `data`.
 
-**Links in HTML Text** legt fest, wie aus HTML Text wird, wenn der Absender keinen Klartext mitschickt. Ohne Änderung bleiben alle Adressen erhalten. **Keep Links Only** lässt Bildadressen weg, **Remove All Links** auch die Linkziele. Beide behalten den Wortlaut, trennen Tabellenzellen durch ein Leerzeichen und wandeln Überschriften nicht in Großbuchstaben um. Auch HTML-Nachrichten mit eingebetteten Bildern liefern damit Text. Ein Klartextteil des Absenders bleibt immer unverändert.
+**Links in HTML Text** legt fest, wie aus HTML Text wird, wenn der Absender keinen Klartext mitschickt. Ohne Änderung bleiben alle Adressen erhalten. **Keep Links Only** lässt Bildadressen weg, **Remove All Links** auch die Linkziele. Beide behalten den Wortlaut, trennen Tabellenzellen durch ein Leerzeichen und wandeln Überschriften nicht in Großbuchstaben um. Ein Klartextteil des Absenders bleibt immer unverändert, außer er ist leer. Dann wird das HTML umgewandelt.
 
-Textbereinigung entfernt bei Bedarf Zitate und übliche Signaturtrenner. **Remove Quotes** lässt Zeilen mit `>` weg und alles unterhalb der Einleitung einer früheren Nachricht, wie Gmail, Thunderbird und Outlook sie auf Deutsch und Englisch schreiben. Beginnt eine Nachricht mit den Kopfzeilen von Outlook, gilt sie als weitergeleitet und bleibt erhalten. Die Erkennung ist heuristisch. Die bereinigte Ausgabe lässt das ursprüngliche HTML weg. **Download Attachments** lädt die ausgewählten MIME-Teile als Datenstrom in `attachment_0`, `attachment_1` und weitere Felder. Benannte Inline-Dateien und Kalenderteile zählen mit. Bei Überschreitung der Obergrenze schlägt das Eingabe-Item fehl.
+Ist das HTML extrem groß oder verschachtelt, liefert die Node den Text ohne Gestaltung. So kann eine bösartige Nachricht n8n nicht zum Absturz bringen.
+
+Textbereinigung entfernt bei Bedarf Zitate und übliche Signaturtrenner. **Remove Quotes** lässt Zeilen mit `>` weg und alles unterhalb der Einleitung einer früheren Nachricht, wie Gmail, Thunderbird und Outlook sie auf Deutsch und Englisch schreiben. Beginnt eine Nachricht mit den Kopfzeilen von Outlook, gilt sie als weitergeleitet und bleibt erhalten. Die Erkennung ist heuristisch. Die bereinigte Ausgabe lässt das ursprüngliche HTML weg, sofern die Nachricht Text enthält. **Download Attachments** lädt die ausgewählten MIME-Teile als Datenstrom in `attachment_0`, `attachment_1` und weitere Felder. Mit **Part Number** wählst du sie nach der Nummer `part` aus, mehrere durch Kommas getrennt. Benannte Inline-Dateien und Kalenderteile zählen mit. Bei Überschreitung der Obergrenze schlägt das Eingabe-Item fehl.
 
 ### Absenderprüfung und Abmeldelink
 
@@ -95,11 +114,13 @@ Beides findest du unter **Options** der Leseoperationen und des Triggers ab Node
 
 ### Änderungen im Postfach
 
-Bei Sammelaktionen gibst du UIDs eines Ordners durch Kommas getrennt ein. **Expected UIDVALIDITY** schützt vor veralteten Zuordnungen. Archiv, Entwürfe und Papierkorb können bei entsprechender Serverunterstützung automatisch erkannt werden. Alternativ wählst du den Zielordner aus. **Restore** verwendet standardmäßig INBOX.
+Bei Sammelaktionen gibst du UIDs eines Ordners durch Kommas getrennt ein. **Expected UIDVALIDITY** schützt vor veralteten Zuordnungen. Archiv, Entwürfe und Papierkorb können bei entsprechender Serverunterstützung automatisch erkannt werden. Alternativ wählst du den Zielordner aus. Bei Gmail verschiebt **Archive** nach „Alle Nachrichten“. **Restore** verwendet standardmäßig INBOX.
 
 **Create Missing Folder** bei Move, Bulk Move und Copy legt den Zielordner an, wenn er fehlt. Einen neuen Namen gibst du unter **Target Folder** als Ausdruck an. Zum Anlegen ist Full Access nötig, und **Allowed Folders** gilt weiterhin. Mit dem Profil Assistant funktioniert die Option nur für vorhandene Ordner. In der Ausgabe steht `folderCreated`. Gleichzeitige Läufe können denselben neuen Ordner verwenden.
 
-**Save Draft** und **Save Reply Draft** versenden keine E-Mail.
+**Save Draft** und **Save Reply Draft** versenden keine E-Mail. Die Entwürfe gelten als gelesen.
+
+Bei einer abgelehnten Anmeldung versucht es die Node auch mit **Continue on Fail** nur einmal und meldet den Fehler für alle übrigen Items. So sperrt der Anbieter nicht das Konto.
 
 Endgültiges Löschen von Nachrichten erfordert UIDPLUS. Beim Verschieben ohne MOVE prüft die Node die Kopierbestätigung vor dem Entfernen der Quelle. Bei einer Kopie ohne UID-Zuordnung meldet sie `unconfirmed`. Prüfe bei einem Fehler beide Ordner vor einem erneuten Versuch. Eine erfolgreiche Entfernung bezieht sich auf den ausgewählten Ordner.
 
@@ -111,6 +132,7 @@ Endgültiges Löschen von Nachrichten erfordert UIDPLUS. Beim Verschieben ohne M
 - **Reply to All** setzt die übrigen Empfänger in Cc. Deine eigene Adresse fehlt dabei, wenn sie der Benutzer der Zugangsdaten ist oder unter **From** steht. Trage bei einem Alias **From** ein.
 - **Quote Original Message** hängt den ursprünglichen Text unter deinen und ist zunächst an. HTML-Nachrichten werden als Text zitiert, ohne Bilder und Formatierung.
 - Unter **Options** ergänzt du From, Cc, Bcc, Anhänge aus Binärfeldern und einen HTML-Text. Das gilt auch für **Save Draft**.
+- Die Ausgabe enthält alle Empfänger des Entwurfs in `to`, `cc` und `bcc`.
 
 Die ursprüngliche Nachricht bleibt unverändert und gilt nicht als beantwortet, denn es wurde noch nichts versendet. Ihre Anhänge werden nicht übernommen.
 
@@ -118,25 +140,28 @@ Die ursprüngliche Nachricht bleibt unverändert und gilt nicht als beantwortet,
 
 **Trigger der Node-Version 1** · Überschreitet eine Nachricht beim Laden von Text, Kopfzeilen oder Anhängen das Größenlimit, gibt der Trigger die Metadaten mit `contentSkipped: true`, `skipReason: "sizeLimitExceeded"` und `maxBytes` aus. Prüfe `{{ $json.contentSkipped === true }}` in einer IF-Node vor der Inhaltsverarbeitung. Der Trigger verarbeitet die nächste Nachricht weiter. Bei Verbindungsfehlern versucht er es erneut.
 
-**Kalendereinladungen** · Die Node liest den im MIME-Teil angegebenen Zeichensatz und verwendet ohne Angabe UTF-8, auch wenn der Server dafür US-ASCII meldet. Bei unbekannter oder ungültiger Kodierung stoppt das Einlesen dieser Einladung. Mit **Extract ICS** erhältst du die unveränderten Dateidaten.
+**Kalendereinladungen** · Die Node liest den im MIME-Teil angegebenen Zeichensatz und verwendet ohne Angabe UTF-8, auch wenn der Server dafür US-ASCII meldet. Bei unbekannter oder ungültiger Kodierung stoppt das Einlesen dieser Einladung. Mit **Extract ICS** erhältst du die unveränderten Dateidaten. `start` und `end` enthalten die Ortszeit mit der Zeitzone in `timezone`. `startUtc` und `endUtc` nennen denselben Zeitpunkt in UTC, auch bei Zonennamen von Outlook wie „W. Europe Standard Time“. Bei ganztägigen Terminen und Zeiten ohne Zone fehlen sie.
 
 Der [IMAP AI Trigger](docs/trigger.png) unterstützt neue E-Mails, neue ungelesene E-Mails, neue Anhänge, entfernte Nachrichten, geänderte Markierungen und allgemeine Ordneränderungen. Je überwachtem Ordner entsteht eine Verbindung. IDLE wird durch regelmäßige Prüfungen ergänzt. Alternativ kannst du reines Polling wählen. Verbindungsabbrüche führen zu erneuten Verbindungsversuchen mit wachsendem Abstand.
 
+Dauert ein Ausfall länger als fünf Minuten oder lehnt der Server die Anmeldung dreimal ab, speichert der Trigger einmal eine fehlgeschlagene Ausführung. Damit startet auch dein Error Workflow. Der Workflow bleibt aktiv und holt neue Nachrichten nach, sobald die Verbindung wieder steht. Nach einer abgelehnten Anmeldung wartet er bis zu 30 Minuten vor dem nächsten Versuch. Vor n8n 2.7 übernimmt n8n nach der dritten abgelehnten Anmeldung selbst den Neustart, andere Ausfälle stehen dort nur im Log.
+
 Der Trigger gibt UID und Ordner aus. Den Inhalt holst du mit Get oder Download, oder du ergänzt ihn unter **Options**:
 
-| Option (Node-Version 2) | Wirkung |
+| Option (ab Node-Version 2) | Wirkung |
 | --- | --- |
 | Include Body | Ergänzt Text, HTML, Empfänger und Datum jeder neuen Nachricht. Sie gilt dadurch nicht als gelesen. |
-| Include Headers | Ergänzt alle Kopfzeilen, auch ohne Nachrichtentext |
+| Include Headers | Ergänzt alle Kopfzeilen. Ohne Include Body lädt der Trigger dafür nicht die ganze Nachricht. |
 | Include Sender Check, Include Unsubscribe Link | Siehe [Absenderprüfung und Abmeldelink](#absenderprüfung-und-abmeldelink) |
 | Links in HTML Text | Siehe [Ausgabeformate](#suche-und-ausgabe) |
+| Embed Images in HTML, Ignore Embedded Images | Siehe [Node-Versionen](#node-versionen). Die zweite Option gilt für New Attachment. |
 | One Execution per Item | Startet für jede Nachricht oder Änderung einen eigenen Lauf. Sonst teilen sich gleichzeitig eintreffende Nachrichten einen Lauf. |
 
-Mit **Filters** startet der Workflow nur bei passenden neuen Nachrichten. **From Contains**, **Recipient Contains** (An und Cc) und **Subject Contains** nehmen einen Wert pro Zeile, einer davon genügt. Füllst du mehrere Felder aus, müssen alle zutreffen. Groß- und Kleinschreibung spielt keine Rolle. Übersprungene Nachrichten werden nicht heruntergeladen und auch nach einer Änderung des Filters nicht nachgemeldet. Die Filter gelten für New Email, New Unread Email und New Attachment.
+Mit **Filters** startet der Workflow nur bei passenden neuen Nachrichten. **From Contains**, **Recipient Contains** (An und Cc) und **Subject Contains** nehmen einen Wert pro Zeile, einer davon genügt. Füllst du mehrere Felder aus, müssen alle zutreffen. Groß- und Kleinschreibung spielt keine Rolle. Übersprungene Nachrichten werden nicht heruntergeladen und auch nach einer Änderung des Filters nicht nachgemeldet. Änderst du ihn, während der Workflow inaktiv ist, meldet der Trigger zwischenzeitlich eingetroffene Nachrichten nur, wenn sie zum alten und zum neuen Filter passen. Die Filter gelten für New Email, New Unread Email und New Attachment.
 
-Alle Optionen und Filter sind zunächst aus, bestehende Trigger geben also dasselbe aus wie bisher. Getrennte Läufe können parallel arbeiten. Schritte wie das Anlegen eines Ordners müssen deshalb auch doppelt funktionieren. Begrenze die Zahl gleichzeitiger Läufe in n8n, wenn sich viele Nachrichten anstauen können.
+Getrennte Läufe können parallel arbeiten. Schritte wie das Anlegen eines Ordners müssen deshalb auch doppelt funktionieren. Begrenze die Zahl gleichzeitiger Läufe in n8n, wenn sich viele Nachrichten anstauen können.
 
-Eine Nachricht über dem Größenlimit der Zugangsdaten kommt mit Metadaten, `contentSkipped: true` und `skipReason: "sizeLimitExceeded"` an. Schlägt das Lesen einer Nachricht fünfmal hintereinander fehl, kommt sie mit `skipReason: "unreadable"` an und hält spätere Nachrichten nicht auf. Prüfe `{{ $json.contentSkipped === true }}` vor der Inhaltsverarbeitung.
+Eine Nachricht über dem Größenlimit der Zugangsdaten kommt mit Metadaten, `contentSkipped: true` und `skipReason: "sizeLimitExceeded"` an. Die Kopfzeilen sind trotzdem dabei, wenn du sie ausgewählt hast. Kann der Server eine Nachricht fünfmal hintereinander nicht liefern, kommt sie nach etwa einer Minute mit `skipReason: "unreadable"` an und hält spätere Nachrichten nicht auf. Ist ein Filter gesetzt und fehlen auch Absender und Betreff, steht sie nur im Log. `skipReason: "removed"` bedeutet, dass die Nachricht schon verschoben oder gelöscht war. Prüfe `{{ $json.contentSkipped === true }}` vor der Inhaltsverarbeitung.
 
 Bei der ersten Aktivierung und nach einem Wechsel von UIDVALIDITY wird der vorhandene Bestand als Ausgangspunkt übernommen. Löschungen und Markierungsänderungen erkennt die Node durch Vergleiche des Ordnerbestands. Das benötigt bei großen Ordnern entsprechend mehr Ressourcen. Änderungen zwischen zwei Prüfungen können zusammenfallen.
 
@@ -154,9 +179,9 @@ Alle Vorlagen sind inaktiv. Der Dokumentenupload ist zusätzlich deaktiviert. Ro
 
 ## Kalenderfreigabe einrichten
 
-Die [Vorlage](examples/calendar.json) verbindet **n8n-nodes-imap-agent 1.3.2** mit [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0). Die Vorlage enthält keine Zugangsdaten.
+Die [Vorlage](examples/calendar.json) verbindet **n8n-nodes-imap-agent 1.4.0** mit [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0). Die Vorlage enthält keine Zugangsdaten.
 
-1. Installiere `n8n-nodes-imap-agent@1.3.2` und `n8n-nodes-caldav-pro@4.2.0` in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
+1. Installiere `n8n-nodes-imap-agent@1.4.0` und `n8n-nodes-caldav-pro@4.2.0` in derselben selbst gehosteten n8n-Testinstanz und starte n8n neu.
 2. Importiere die Vorlage und wähle für den Trigger und **Prepare Calendar Sync** ein IMAP-Konto mit Leserechten. Beginne mit einem Testordner. Der Trigger beachtet nur Nachrichten, die nach der Aktivierung eintreffen.
 3. Verwende in **Preview Invitation** und **Apply Approved Change** dieselben CalDAV-Zugangsdaten und denselben beschreibbaren Zielkalender. Kontrolliere die Zeitzone des Workflows. Für einen Test ohne Schreibzugriff aktiviere **Dry Run** in **Apply Approved Change** und deaktiviere die Option erst nach der Prüfung.
 4. Hinterlege in **Request Approval** deine SMTP-Zugangsdaten und ersetze beide Adressen mit der Endung `.invalid` durch feste eigene Adressen. Nur die vorgesehene Person sollte das Freigabepostfach lesen. Für die Antwort muss sie die n8n-Webhook-Adresse erreichen können.
@@ -185,7 +210,7 @@ npm run check:package
 npm pack
 ```
 
-Der Build fasst alle Bibliotheken in `dist/nodes/Imap/vendor.js` zusammen. Importiere Bibliotheken nur über `nodes/Imap/vendor.ts` und trage sie unter `devDependencies` ein. Die Paketprüfung lehnt Laufzeit-Abhängigkeiten ab.
+Der Build fasst alle Bibliotheken in `dist/nodes/Imap/vendor.js` zusammen. Importiere Bibliotheken nur über `nodes/Imap/vendor.ts` und trage sie unter `devDependencies` ein. Die Paketprüfung lehnt Laufzeit-Abhängigkeiten ab. `npm run check:audit` sucht nach bekannten Sicherheitslücken in den eingebauten Bibliotheken, was ein Workflow auch jede Woche erledigt.
 
 Installiere das erzeugte npm-Archiv im `nodes`-Verzeichnis einer n8n-Testinstanz und starte sie neu. Für den IMAPS-Test benötigst du Java 21 und [GreenMail 2.1.3](https://repo.maven.apache.org/maven2/com/icegreen/greenmail-standalone/2.1.3/greenmail-standalone-2.1.3.jar) als `greenmail.jar`. Starte nach dem Build `npm run test:imap`. Das Skript prüft die Datei und startet einen temporären lokalen Server auf den Ports 3993 und 8080.
 

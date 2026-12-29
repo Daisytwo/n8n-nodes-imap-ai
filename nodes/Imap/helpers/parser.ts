@@ -1,12 +1,14 @@
-import type { ParsedMail, Attachment as MailAttachment } from 'mailparser';
-import { simpleParser } from '../vendor';
+import type { AddressObject, Attachment as MailAttachment, EmailAddress } from 'mailparser';
 import type {
 	IBinaryData,
 	IBinaryKeyData,
 	IExecuteFunctions,
 	ITriggerFunctions,
 } from 'n8n-workflow';
+import { plainHeaders } from './headerInfo';
 import { htmlText, type TextLinks } from './htmlText';
+import { parseMessage } from './message';
+import { isEmbedded, matching, type PartFilter } from './parts';
 
 /**
  * Ergebnis-Shape einer geparsten Email — optimiert darauf, dass ein
@@ -27,9 +29,13 @@ export interface ParsedEmailJson {
 	textHtml?: string;
 	headers?: Record<string, string>;
 	attachments?: Array<{
+		/** Number of the IMAP part, for example to download it later */
+		part: string;
 		filename: string | undefined;
 		contentType: string;
 		size: number;
+		/** A picture that belongs to the HTML text, such as a logo in a signature */
+		embedded?: boolean;
 		/** Index in der Binary-Data — Key lautet `attachment_<index>` */
 		binaryKey?: string;
 	}>;
@@ -40,70 +46,54 @@ export interface ParsedEmailJson {
  * Convert `AddressObject | AddressObject[]` aus mailparser in flaches Array.
  */
 function flattenAddresses(
-	input: ParsedMail['from'] | ParsedMail['to'],
+	input?: AddressObject | AddressObject[],
 ): { address: string; name?: string }[] | undefined {
-	if (!input) return undefined;
-	const arr = Array.isArray(input) ? input : [input];
 	const out: { address: string; name?: string }[] = [];
-	for (const obj of arr) {
-		if (!obj) continue;
-		for (const a of obj.value) {
-			if (a.address) {
-				out.push({ address: a.address, name: a.name || undefined });
-				if (out.length === 1000) return out;
-			}
+	const add = (list: EmailAddress[]) => {
+		for (const { address, name, group } of list) {
+			if (out.length === 1000) return;
+			// A group such as "Team: a@example.org, b@example.org;" only has members.
+			if (group) add(group);
+			else if (address) out.push({ address, name: name || undefined });
 		}
-	}
+	};
+	for (const { value } of [input ?? []].flat()) add(value);
 	return out.length ? out : undefined;
 }
 
 /**
  * Filter für Dateiname, MIME-Typ und dekodierte Dateigröße.
  */
-export interface AttachmentFilter {
+export interface AttachmentFilter extends PartFilter {
 	maxSizeMB?: number;
-	filename?: string; // Substring match, case-insensitive
-	mimeType?: string; // z. B. "application/pdf" oder "image/*"
 }
 
-function matchesMime(actual: string, pattern: string): boolean {
-	pattern = pattern.trim().toLowerCase();
-	actual = actual.toLowerCase();
-	if (!pattern || pattern === '*' || pattern === '*/*') return true;
-	if (pattern === actual) return true;
-	if (pattern.endsWith('/*')) {
-		const prefix = pattern.slice(0, -1);
-		return actual.startsWith(prefix);
-	}
-	return false;
+function describe(a: MailAttachment) {
+	const contentType = a.contentType || 'application/octet-stream';
+	const parent = a.related ? 'multipart/related' : undefined;
+	return {
+		part: a.partId ?? '1',
+		filename: a.filename,
+		contentType,
+		size: a.size,
+		...(isEmbedded(contentType, a.contentDisposition, a.cid, parent) ? { embedded: true } : {}),
+	};
 }
 
-function matchesAttachment(a: MailAttachment, f?: AttachmentFilter): boolean {
-	if (!f) return true;
-	if (f.maxSizeMB && a.size > f.maxSizeMB * 1024 * 1024) return false;
-	if (f.filename) {
-		const name = a.filename || '';
-		if (!name.toLowerCase().includes(f.filename.toLowerCase())) return false;
-	}
-	if (f.mimeType) {
-		if (!matchesMime(a.contentType || '', f.mimeType)) return false;
-	}
-	return true;
-}
-
-/**
- * Text ohne Bild- oder Linkadressen. Ein vom Absender mitgeschickter Textteil bleibt unverändert.
- */
-async function readableText(parsed: ParsedMail, links: Exclude<TextLinks, 'all'>) {
-	const text = parsed.text ?? '';
-	if (!parsed.html) return parsed.text;
-	// Mailparser repeats separate text parts inside the HTML but leaves alternatives out.
-	// A list footer next to an HTML body must not be mistaken for the whole message.
-	const separate = (parsed.textAsHtml ?? '')
-		.split('<br/>\n')
-		.some((part) => part && part !== '<p></p>' && (parsed.html as string).includes(part));
-	if (text.trim() && !separate) return text;
-	return (await htmlText(parsed.html, links)) || parsed.text;
+/** Replace references to embedded pictures by their content, as in all versions before 3. */
+function withImages(html: string, attachments: MailAttachment[]) {
+	const images = new Map<string, MailAttachment>();
+	for (const image of attachments)
+		if (image.cid && !images.has(image.cid) && /^image\/\w+$/i.test(image.contentType))
+			images.set(image.cid, image);
+	let remaining = 20 * 1024 * 1024;
+	return html.replace(/\bcid:([^'"\s]{1,256})/g, (reference, cid: string) => {
+		const image = images.get(cid);
+		const length = image ? Math.ceil(image.size / 3) * 4 : 0;
+		if (!image || length > remaining) return reference;
+		remaining -= length;
+		return `data:${image.contentType};base64,${image.content.toString('base64')}`;
+	});
 }
 
 /**
@@ -118,12 +108,15 @@ export async function parseRawEmail(
 		includeAttachments?: boolean;
 		attachmentFilter?: AttachmentFilter;
 		includeHeaders?: boolean;
+		/** All header values as decoded text instead of partly structured ones. */
+		plainHeaders?: boolean;
+		/** Pictures as data in the HTML instead of references to their Content-ID. */
+		embedImages?: boolean;
 		flags?: string[];
 		textLinks?: TextLinks;
 	} = {},
 ): Promise<{ json: ParsedEmailJson; binary?: IBinaryKeyData }> {
-	const links = options.textLinks ?? 'all';
-	const parsed = await simpleParser(raw, links === 'all' ? {} : { skipHtmlToText: true });
+	const parsed = await parseMessage(raw, (html) => htmlText(html, options.textLinks ?? 'all'));
 
 	const json: ParsedEmailJson = {
 		uid,
@@ -135,53 +128,53 @@ export async function parseRawEmail(
 		bcc: flattenAddresses(parsed.bcc),
 		replyTo: flattenAddresses(parsed.replyTo),
 		date: parsed.date ? parsed.date.toISOString() : undefined,
-		textPlain: links === 'all' ? parsed.text : await readableText(parsed, links),
-		textHtml: typeof parsed.html === 'string' ? parsed.html : undefined,
+		textPlain: parsed.text,
+		textHtml:
+			parsed.html && options.embedImages
+				? withImages(parsed.html, parsed.attachments)
+				: parsed.html,
 		flags: options.flags,
 	};
 
 	if (options.includeHeaders) {
-		const headers: Record<string, string> = {};
-		for (const [k, v] of parsed.headers) {
-			headers[k] = typeof v === 'string' ? v : JSON.stringify(v);
+		if (options.plainHeaders) json.headers = plainHeaders(raw);
+		else {
+			const headers: Record<string, string> = {};
+			for (const [k, v] of parsed.headers) {
+				headers[k] = typeof v === 'string' ? v : JSON.stringify(v);
+			}
+			json.headers = headers;
 		}
-		json.headers = headers;
 	}
 
 	let binary: IBinaryKeyData | undefined;
 
-	if (options.includeAttachments && parsed.attachments?.length) {
+	if (options.includeAttachments && parsed.attachments.length) {
+		const { maxSizeMB, ...filter } = options.attachmentFilter ?? {};
 		binary = {};
 		json.attachments = [];
 		let idx = 0;
 		for (const att of parsed.attachments) {
-			if (!matchesAttachment(att, options.attachmentFilter)) continue;
+			if (maxSizeMB && att.size > maxSizeMB * 1024 * 1024) continue;
+			const meta = describe(att);
+			if (!matching([{ ...meta, filename: meta.filename ?? '' }], filter).length) continue;
 			const key = `attachment_${idx}`;
 			const bin: IBinaryData = await context.helpers.prepareBinaryData(
 				att.content,
 				att.filename || `attachment_${idx}`,
-				att.contentType || 'application/octet-stream',
+				meta.contentType,
 			);
 			binary[key] = bin;
-			json.attachments.push({
-				filename: att.filename,
-				contentType: att.contentType || 'application/octet-stream',
-				size: att.size,
-				binaryKey: key,
-			});
+			json.attachments.push({ ...meta, binaryKey: key });
 			idx++;
 		}
 		if (idx === 0) {
 			// Kein Attachment passte auf Filter — Binary-Block komplett weglassen
 			binary = undefined;
 		}
-	} else if (parsed.attachments?.length) {
+	} else if (parsed.attachments.length) {
 		// Meta nur, kein Binary
-		json.attachments = parsed.attachments.map((a) => ({
-			filename: a.filename,
-			contentType: a.contentType || 'application/octet-stream',
-			size: a.size,
-		}));
+		json.attachments = parsed.attachments.map(describe);
 	}
 
 	return { json, binary };

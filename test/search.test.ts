@@ -89,6 +89,7 @@ describe('Search', () => {
 	});
 	it('preserves order on reversed FETCH and caps output', async () => {
 		const ctx = {
+			getNode: () => ({ typeVersion: 2 }),
 			getNodeParameter: (k: string, i: number, d: unknown) => (k === 'options' ? { limit: 50 } : d),
 		} as any;
 		const results = await read(
@@ -126,23 +127,4 @@ describe('Search', () => {
 		const b = new Budget(4);
 		await expect(buffer(await b.stream(c, 1))).rejects.toThrow('size limit');
 	});
-});
-
-it('selects a plain-text preview without embedded mail or text attachments', async () => {
-	const { previewPart } = await import('../nodes/Imap/helpers/parts');
-	const picked = previewPart({
-		type: 'multipart/mixed',
-		childNodes: [
-			{ type: 'text/plain', disposition: 'attachment', part: '1' },
-			{ type: 'message/rfc822', childNodes: [{ type: 'text/plain', part: '2.1' }] },
-			{
-				type: 'multipart/alternative',
-				childNodes: [
-					{ type: 'text/html', part: '3.1' },
-					{ type: 'text/plain', part: '3.2' },
-				],
-			},
-		],
-	});
-	expect(picked?.part).toBe('3.2');
 });

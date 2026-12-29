@@ -1,8 +1,8 @@
-import { it, expect } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { invitations } from '../nodes/Imap/actions/calendar/sync';
-import { calendar } from '../nodes/Imap/actions/calendar';
+import { calendar, events } from '../nodes/Imap/actions/calendar';
 import { parts, Budget } from '../nodes/Imap/helpers/parts';
 import { authorize, policy } from '../nodes/Imap/helpers/policy';
 const event = (uid: string, extra = '') =>
@@ -124,4 +124,84 @@ it('uses CalDAV Pro 4.1 version 2 and keeps the selected calendar consistent', (
 	]);
 	expect(nodes[1].parameters.calendar).toBe(nodes[0].parameters.calendar);
 	expect(nodes[1].parameters.invitationIcs).toContain('Review snapshot');
+});
+
+describe('times in UTC', () => {
+	const zone = (summer: string, winter: string, tzid = 'W. Europe Standard Time') =>
+		[
+			'BEGIN:VTIMEZONE',
+			'TZID:' + tzid,
+			'BEGIN:STANDARD',
+			'DTSTART:16010101T030000',
+			'TZOFFSETFROM:+0200',
+			'TZOFFSETTO:+0100',
+			'RRULE:' + winter,
+			'END:STANDARD',
+			'BEGIN:DAYLIGHT',
+			'DTSTART:16010101T020000',
+			'TZOFFSETFROM:+0100',
+			'TZOFFSETTO:+0200',
+			'RRULE:' + summer,
+			'END:DAYLIGHT',
+			'END:VTIMEZONE',
+		].join('\r\n');
+	const outlook = zone('FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3', 'FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10');
+	const times = (lines: string, zones = '') => {
+		const [{ startUtc, endUtc }] = events(
+			wrap([zones, event('a', lines)].filter(Boolean).join('\r\n')),
+		);
+		return [startUtc, endUtc];
+	};
+	it.each([
+		['20260711T113000', '20260711T123000', '2026-07-11T09:30', '2026-07-11T10:30'],
+		['20261229T113000', '20261229T123000', '2026-12-29T10:30', '2026-12-29T11:30'],
+		// The clock changes at two or three in the night.
+		['20260329T015900', '20260329T030000', '2026-03-29T00:59', '2026-03-29T01:00'],
+		['20261025T015900', '20261025T030000', '2026-10-24T23:59', '2026-10-25T02:00'],
+	])('are calculated for %s to %s in Berlin', (start, end, startUtc, endUtc) => {
+		for (const [tzid, zones] of [
+			['Europe/Berlin', ''],
+			['W. Europe Standard Time', outlook],
+		])
+			expect(times(`DTSTART;TZID=${tzid}:${start}\r\nDTEND;TZID=${tzid}:${end}`, zones)).toEqual([
+				startUtc + ':00.000Z',
+				endUtc + ':00.000Z',
+			]);
+	});
+	it('use the first of two equal times and the old offset for a skipped one', () => {
+		expect(times('DTSTART;TZID=Europe/Berlin:20261025T023000')[0]).toBe('2026-10-25T00:30:00.000Z');
+		expect(times('DTSTART;TZID=Europe/Berlin:20260329T023000')[0]).toBe('2026-03-29T01:30:00.000Z');
+	});
+	it('support UTC, durations and different zones for start and end', () => {
+		expect(times('DTSTART:20260711T113000Z\r\nDURATION:PT90M')).toEqual([
+			'2026-07-11T11:30:00.000Z',
+			'2026-07-11T13:00:00.000Z',
+		]);
+		const flight =
+			'DTSTART;TZID=Europe/Berlin:20260711T113000\r\nDTEND;TZID=America/New_York:20260711T140000';
+		expect(times(flight)).toEqual(['2026-07-11T09:30:00.000Z', '2026-07-11T18:00:00.000Z']);
+	});
+	it.each([
+		['whole days', 'DTSTART;VALUE=DATE:20260711'],
+		['a time without a zone', 'DTSTART:20260711T113000'],
+		['an unknown zone', 'DTSTART;TZID=W. Europe Standard Time:20260711T113000'],
+	])('are left out for %s', (_name, start) => {
+		expect(times(start)).toEqual([undefined, undefined]);
+	});
+	it('do not block n8n with hostile rules', () => {
+		const started = Date.now();
+		const start = 'DTSTART;TZID=W. Europe Standard Time:20260711T113000';
+		for (const rule of [
+			'FREQ=SECONDLY',
+			'FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU',
+			'FREQ=YEARLY;BYMONTH=1;BYHOUR=1,2,3;BYMINUTE=1,2,3',
+		])
+			expect(times(start, zone(rule, rule))).toEqual([undefined, undefined]);
+		const names = Array.from({ length: 100 }, (_, i) => 'Zone ' + i);
+		const rule = 'FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=1,2,3,4,5,6,7';
+		const many = names.map((name) => zone(rule, rule, name));
+		const list = names.map((name, i) => event(name, `DTSTART;TZID=${name}:${1970 + i}0711T113000`));
+		expect(events(wrap([...many, ...list].join('\r\n')))).toHaveLength(100);
+		expect(Date.now() - started).toBeLessThan(15000);
+	}, 30000);
 });

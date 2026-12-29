@@ -1,9 +1,11 @@
 import type { IExecuteFunctions, IDataObject, INodeExecutionData } from 'n8n-workflow';
 import type { ImapFlow, FetchMessageObject, SearchObject } from 'imapflow';
 import { simpleParser } from '../../vendor';
+import { missingMessage } from '../../helpers/errors';
 import { buildSearchQuery, type Filters } from '../../helpers/search';
 import { Budget, parts, matching } from '../../helpers/parts';
 import {
+	allowed,
 	integer,
 	select,
 	jsonSafe,
@@ -12,11 +14,17 @@ import {
 	chunks,
 	type Policy,
 } from '../../helpers/policy';
-import { headerInfo, wantsHeaderInfo, type HeaderOptions } from '../../helpers/headerInfo';
+import {
+	headerInfo,
+	plainHeaders,
+	wantsHeaderInfo,
+	type HeaderOptions,
+} from '../../helpers/headerInfo';
 import { parseRawEmail } from '../../helpers/parser';
 import type { TextLinks } from '../../helpers/htmlText';
-import { previewText } from '../../helpers/preview';
+import { previews } from '../../helpers/preview';
 import { withoutQuotes } from '../../helpers/quotes';
+import { nodeVersion } from '../../helpers/version';
 import { setFlags } from './write';
 
 export interface ReadOptions extends HeaderOptions {
@@ -34,6 +42,8 @@ export interface ReadOptions extends HeaderOptions {
 	maxTextLength?: number;
 	textLinks?: TextLinks;
 	otherFolders?: string;
+	embedImages?: boolean;
+	includeSent?: boolean;
 }
 type Hit = { uid: number; mailbox: string; uidValidity: string; arrival: number };
 export function cleanText(text: string, o: ReadOptions) {
@@ -47,22 +57,20 @@ export function cleanText(text: string, o: ReadOptions) {
 	let s = text.replace(/\r\n/g, '\n');
 	if (o.stripQuotes) s = withoutQuotes(s);
 	if (o.stripSignature) s = s.split(/^-- ?$/m)[0];
-	return s
-		.trim()
-		.slice(
-			0,
-			integer(
-				o.maxTextLength ?? (o.format === 'compact' ? 500 : 10000000),
-				'Text length',
-				1,
-				10000000,
-			),
-		);
+	s = s.trim();
+	const cut = s.slice(0, textLength(o));
+	// Half an emoji at the end would not be valid in JSON.
+	return cut.length < s.length ? cut.replace(/[\uD800-\uDBFF]$/, '') : cut;
+}
+function textLength(o: ReadOptions) {
+	const all = 10000000;
+	return integer(o.maxTextLength ?? (o.format === 'compact' ? 500 : all), 'Text length', 1, all);
 }
 export async function collect(
 	client: ImapFlow,
 	folders: string[],
-	query: SearchObject,
+	/** One query for all folders, or one for each. Folders without a query are left out. */
+	query: SearchObject | ((folder: string) => SearchObject | undefined),
 	f: Filters,
 	o: ReadOptions,
 	limit: number,
@@ -75,9 +83,11 @@ export async function collect(
 	const multi = folders.length > 1;
 	let count = 0;
 	for (const mailbox of folders) {
+		const criteria = typeof query === 'function' ? query(mailbox) : query;
+		if (!criteria) continue;
 		const box = await select(client, mailbox);
 		const uidValidity = String(box.uidValidity);
-		const ids = await client.search(query, { uid: true });
+		const ids = await client.search(criteria, { uid: true });
 		if (!ids) throw new Error('The server rejected the IMAP search');
 		if (countOnly && !exact) {
 			count += ids.length;
@@ -115,28 +125,33 @@ export async function collect(
 		);
 	return { hits: multi ? hits.slice(offset, offset + limit) : hits, count };
 }
-async function thread(client: ImapFlow, uid: number): Promise<SearchObject> {
+/** Find a message and all others that refer to the same Message-IDs, with one query per folder. */
+async function thread(client: ImapFlow, mailbox: string, uid: number) {
 	const seed = await client.fetchOne(
 		String(uid),
 		{ headers: ['Message-ID', 'In-Reply-To', 'References'] },
 		{ uid: true },
 	);
-	if (!seed || !seed.headers) throw new Error('Cannot read thread headers');
+	if (!seed) throw missingMessage(uid, mailbox);
+	if (!seed.headers) throw new Error('Cannot read thread headers');
 	const m = await simpleParser(seed.headers);
 	const ids = [
 		...new Set(
 			[m.messageId, m.inReplyTo, ...[m.references || []].flat()].filter((v): v is string => !!v),
 		),
 	].slice(0, 20);
-	if (!ids.length) return { uid: String(uid) };
-	return {
-		or: [
-			{ uid: String(uid) },
-			...ids.flatMap((id) =>
-				['Message-ID', 'In-Reply-To', 'References'].map((key) => ({ header: { [key]: id } })),
-			),
-		],
+	return (folder: string): SearchObject | undefined => {
+		const any: SearchObject[] = ids.flatMap((id) =>
+			['Message-ID', 'In-Reply-To', 'References'].map((key) => ({ header: { [key]: id } })),
+		);
+		// The UID stands for another message in every other folder.
+		if (folder === mailbox) any.unshift({ uid: String(uid) });
+		return any.length > 1 ? { or: any } : any[0];
 	};
+}
+async function sentFolder(client: ImapFlow, p: Policy) {
+	const sent = (await client.list()).find((box) => box.specialUse === '\\Sent');
+	return sent && allowed(p, sent.path) ? [sent.path] : [];
 }
 function iso(v?: Date | string) {
 	if (v && Number.isFinite(+new Date(v))) return new Date(v).toISOString();
@@ -148,9 +163,9 @@ async function render(
 	h: Hit,
 	o: ReadOptions,
 	body: boolean,
-	client: ImapFlow,
-	budget: Budget,
+	preview = '',
 ): Promise<INodeExecutionData> {
+	const current = nodeVersion(ctx) >= 3;
 	const env = m.envelope;
 	const meta = {
 		uid: h.uid,
@@ -183,7 +198,9 @@ async function render(
 		if (!m.source) throw new Error('Message source unavailable');
 		const parsed = await parseRawEmail(ctx, m.source, h.uid, {
 			includeHeaders: o.includeHeaders || o.format === 'full',
+			plainHeaders: current,
 			includeAttachments: o.format !== 'compact' && (o.includeAttachments || o.format === 'full'),
+			embedImages: o.embedImages ?? !current,
 			flags: meta.flags,
 			textLinks: o.textLinks,
 		});
@@ -193,13 +210,16 @@ async function render(
 			attachments: parsed.json.attachments ?? meta.attachments,
 		});
 		binary = parsed.binary;
-		if (o.stripHtml || o.stripQuotes || o.stripSignature || o.maxTextLength) delete json.textHtml;
+		// The HTML would still contain what these options remove from the text.
+		const shortened = o.stripQuotes || o.stripSignature || o.maxTextLength;
+		if (o.stripHtml || (shortened && json.textPlain)) delete json.textHtml;
 		if (json.textPlain) json.textPlain = cleanText(String(json.textPlain), o);
 	} else if (o.includeHeaders && m.headers) {
-		json.headers = Object.fromEntries((await simpleParser(m.headers)).headers.entries());
+		json.headers = current
+			? plainHeaders(m.headers)
+			: Object.fromEntries((await simpleParser(m.headers)).headers.entries());
 	}
 	if (o.format === 'compact') {
-		const preview = await previewText(client, budget, h.uid, m.bodyStructure, o.textLinks ?? 'all');
 		json = jsonSafe({
 			uid: h.uid,
 			mailbox: h.mailbox,
@@ -208,7 +228,7 @@ async function render(
 			subject: json.subject,
 			date: json.date,
 			unread: !meta.flags.includes('\\Seen'),
-			hasAttachments: meta.attachments.length > 0,
+			hasAttachments: matching(meta.attachments, { ignoreEmbedded: current }).length > 0,
 			attachments: meta.attachments,
 			preview: cleanText(preview, o),
 		});
@@ -224,6 +244,7 @@ export async function read(
 	p: Policy,
 	budget: Budget,
 ): Promise<INodeExecutionData[]> {
+	const current = nodeVersion(ctx) >= 3;
 	const o = ctx.getNodeParameter('options', i, {}) as ReadOptions;
 	const f = ctx.getNodeParameter('searchFilters', i, {}) as Filters;
 	const limit = op === 'getLatest' ? 1 : Math.min(p.maxResults, integer(o.limit ?? 50, 'Limit'));
@@ -240,19 +261,20 @@ export async function read(
 			},
 		];
 	} else {
-		const folders = [...new Set([mailbox, ...names(o.otherFolders || '')])].map((x) =>
-			checkFolder(p, x),
-		);
-		if (op === 'getThread') await select(client, mailbox, validity);
-		const query =
-			op === 'getThread'
-				? await thread(client, integer(ctx.getNodeParameter('uid', i), 'UID'))
-				: buildSearchQuery(f);
+		const others = names(o.otherFolders || '').map((x) => checkFolder(p, x));
+		if (op === 'getThread') {
+			await select(client, mailbox, validity);
+			// Your own replies are part of the conversation.
+			if (o.includeSent ?? current) others.push(...(await sentFolder(client, p)));
+		}
+		const folders = [...new Set([mailbox, ...others])];
 		const result = await collect(
 			client,
 			folders,
-			query,
-			f,
+			op === 'getThread'
+				? await thread(client, mailbox, integer(ctx.getNodeParameter('uid', i), 'UID'))
+				: buildSearchQuery(f),
+			{ ...f, ignoreEmbedded: f.ignoreEmbedded ?? current },
 			op === 'getLatest' ? { ...o, newestFirst: true, offset: 0 } : o,
 			limit,
 			op === 'count',
@@ -269,7 +291,7 @@ export async function read(
 		const local = hits.filter((h) => h.mailbox === folder);
 		await select(client, folder, local[0].uidValidity);
 		for (const batch of chunks(local, body ? 10 : 100)) {
-			const ids = batch.map((h) => h.uid);
+			let ids = batch.map((h) => h.uid);
 			if (body) {
 				const measured = new Set<number>();
 				for await (const m of client.fetch(ids, { size: true, uid: true }, { uid: true })) {
@@ -277,28 +299,45 @@ export async function read(
 					measured.add(m.uid);
 					budget.take(m.size);
 				}
-				if (ids.some((id) => !measured.has(id))) throw new Error('Cannot verify all message sizes');
+				ids = ids.filter((id) => measured.has(id));
 			}
 			const messages = new Map<number, FetchMessageObject>();
-			for await (const m of client.fetch(
-				ids,
-				{
-					uid: true,
-					envelope: true,
-					internalDate: true,
-					flags: true,
-					size: true,
-					bodyStructure: true,
-					source: body,
-					headers: !body && ((o.format !== 'compact' && !!o.includeHeaders) || wantsHeaderInfo(o)),
-				},
-				{ uid: true },
-			))
-				messages.set(m.uid, m);
+			if (ids.length)
+				for await (const m of client.fetch(
+					ids,
+					{
+						uid: true,
+						envelope: true,
+						internalDate: true,
+						flags: true,
+						size: true,
+						bodyStructure: true,
+						source: body,
+						headers:
+							!body && ((o.format !== 'compact' && !!o.includeHeaders) || wantsHeaderInfo(o)),
+					},
+					{ uid: true },
+				))
+					messages.set(m.uid, m);
+			// A preview only needs the beginning of a long message.
+			const texts =
+				o.format === 'compact'
+					? await previews(
+							client,
+							budget,
+							[...messages.values()],
+							o.textLinks ?? 'all',
+							(text) => cleanText(text, o).length >= textLength(o) - 1,
+						)
+					: undefined;
 			for (const hit of batch) {
 				const msg = messages.get(hit.uid);
-				if (!msg) throw new Error('Message unavailable. Search again.');
-				const item = await render(ctx, msg, hit, o, body, client, budget);
+				if (!msg) {
+					if (op === 'get') throw missingMessage(hit.uid, folder);
+					// It was moved or deleted after the search.
+					continue;
+				}
+				const item = await render(ctx, msg, hit, o, body, texts?.get(hit.uid));
 				if (op === 'get' && o.markAsRead) {
 					item.json.flags = (await setFlags(client, [hit.uid], '\\Seen', true)).get(hit.uid)!;
 					if (o.format === 'compact') item.json.unread = false;
@@ -307,5 +346,5 @@ export async function read(
 			}
 		}
 	}
-	return hits.map((h) => out.get(h)!);
+	return hits.flatMap((h) => out.get(h) ?? []);
 }

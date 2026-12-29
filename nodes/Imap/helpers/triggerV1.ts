@@ -1,9 +1,10 @@
 import type { ImapFlow } from 'imapflow';
 import type { IDataObject, INodeExecutionData, ITriggerFunctions } from 'n8n-workflow';
+import { Attempts } from './attempts';
 import { matches, type Headers } from './filter';
 import { checkFolder, integer } from './policy';
 import { open, safeLogout } from './connection';
-import { withContent } from './triggerContent';
+import { warnUnchecked, withContent } from './triggerContent';
 import { scan, type Cursor } from './watch';
 
 type Filters = { subject?: string; from?: string; to?: string };
@@ -41,6 +42,7 @@ export async function itemsV1(
 	items: IDataObject[],
 	settings: ReturnType<typeof settingsV1>,
 	maxBytes: number,
+	attempts = new Attempts(),
 ) {
 	const { events, filters, options } = settings;
 	const only = (value?: string) => (value ? [value] : undefined);
@@ -58,16 +60,22 @@ export async function itemsV1(
 			result.push({ json: { ...item, path: item.mailbox, event } });
 			continue;
 		}
-		if (!matches({ ...(item as Headers), cc: undefined }, wanted)) continue;
-		if (!options.includeBody && !options.includeHeaders && !options.includeAttachments) {
+		if (!matches({ ...(item as Headers), cc: undefined }, wanted)) {
+			if (item.contentSkipped) warnUnchecked(ctx, Number(item.uid));
+			continue;
+		}
+		const content = options.includeBody || options.includeHeaders || options.includeAttachments;
+		if (item.contentSkipped || !content) {
 			result.push({ json: { ...item, event } });
 			continue;
 		}
-		const row = await withContent(ctx, client, item, maxBytes, {
+		const parsing = {
 			includeHeaders: options.includeHeaders,
 			includeAttachments: options.includeAttachments,
 			attachmentFilter: { maxSizeMB: options.maxAttachmentSizeMB ?? 25 },
-		});
+			embedImages: true,
+		};
+		const { row } = await withContent(ctx, client, item, maxBytes, parsing, attempts);
 		result.push({ ...row, json: { ...row.json, event } });
 	}
 	return result;
@@ -91,7 +99,7 @@ export async function sampleV1(ctx: ITriggerFunctions, settings: ReturnType<type
 				validity: String(box.uidValidity),
 				last: Math.max(0, uidNext - size - 1),
 			},
-			true,
+			{ detailed: true },
 		);
 		const rows = await itemsV1(
 			ctx,
