@@ -25,8 +25,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - if: matrix.node == 24
-        run: npm install --no-save n8n-workflow@${{ matrix.workflow }}
+      - run: npm install --no-save n8n-workflow@${{ matrix.workflow }}
       - run: npm run build
       - run: npm run lint
       - run: npm run test:coverage
@@ -55,7 +54,7 @@ jobs:
           echo "TEST_CALDAV=1" >> "$GITHUB_ENV"
       - name: Cache GreenMail standalone
         id: greenmail
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: greenmail.jar
           key: greenmail-standalone-2.1.3-9457fdaf45de
