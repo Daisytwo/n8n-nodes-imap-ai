@@ -162,6 +162,7 @@ async function render(
 	m: FetchMessageObject,
 	h: Hit,
 	o: ReadOptions,
+	f: Filters,
 	body: boolean,
 	preview = '',
 ): Promise<INodeExecutionData> {
@@ -228,7 +229,7 @@ async function render(
 			subject: json.subject,
 			date: json.date,
 			unread: !meta.flags.includes('\\Seen'),
-			hasAttachments: matching(meta.attachments, { ignoreEmbedded: current }).length > 0,
+			hasAttachments: matching(meta.attachments, { ignoreEmbedded: f.ignoreEmbedded }).length > 0,
 			attachments: meta.attachments,
 			preview: cleanText(preview, o),
 		});
@@ -246,7 +247,10 @@ export async function read(
 ): Promise<INodeExecutionData[]> {
 	const current = nodeVersion(ctx) >= 3;
 	const o = ctx.getNodeParameter('options', i, {}) as ReadOptions;
-	const f = ctx.getNodeParameter('searchFilters', i, {}) as Filters;
+	const f: Filters = {
+		ignoreEmbedded: current,
+		...(ctx.getNodeParameter('searchFilters', i, {}) as Filters),
+	};
 	const limit = op === 'getLatest' ? 1 : Math.min(p.maxResults, integer(o.limit ?? 50, 'Limit'));
 	const validity = String(ctx.getNodeParameter('uidValidity', i, ''));
 	let hits: Hit[];
@@ -274,7 +278,7 @@ export async function read(
 			op === 'getThread'
 				? await thread(client, mailbox, integer(ctx.getNodeParameter('uid', i), 'UID'))
 				: buildSearchQuery(f),
-			{ ...f, ignoreEmbedded: f.ignoreEmbedded ?? current },
+			f,
 			op === 'getLatest' ? { ...o, newestFirst: true, offset: 0 } : o,
 			limit,
 			op === 'count',
@@ -337,7 +341,7 @@ export async function read(
 					// It was moved or deleted after the search.
 					continue;
 				}
-				const item = await render(ctx, msg, hit, o, body, texts?.get(hit.uid));
+				const item = await render(ctx, msg, hit, o, f, body, texts?.get(hit.uid));
 				if (op === 'get' && o.markAsRead) {
 					item.json.flags = (await setFlags(client, [hit.uid], '\\Seen', true)).get(hit.uid)!;
 					if (o.format === 'compact') item.json.unread = false;

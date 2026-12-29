@@ -8,7 +8,7 @@ import type {
 } from 'n8n-workflow';
 import type { ImapFlowOptions } from 'imapflow';
 import { ImapFlow } from '../vendor';
-import { isMissingFolder } from './errors';
+import { isMissingFolder, LocalFailure } from './errors';
 import { allowed, checkFolder, policy } from './policy';
 
 type Context = IExecuteFunctions | ITriggerFunctions | ILoadOptionsFunctions;
@@ -66,7 +66,7 @@ export function config(data: Data, type: string): ImapFlowOptions {
 		maxIdleTime: 180000,
 	};
 }
-export class ConnectionFailure extends Error {
+export class ConnectionFailure extends LocalFailure {
 	constructor(
 		message: string,
 		/** The server refused the login, so repeating it soon could lock the account. */
@@ -77,7 +77,7 @@ export class ConnectionFailure extends Error {
 }
 // Only return controlled messages. Server responses may include account information.
 export function failureReason(error: unknown): string {
-	if (error instanceof ConnectionFailure) return error.message;
+	if (error instanceof LocalFailure) return error.message;
 	const e = error as
 		| { code?: string; authenticationFailed?: boolean; cause?: { code?: string } }
 		| undefined;

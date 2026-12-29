@@ -82,7 +82,7 @@ Each group links to screenshots from the n8n editor with a test mailbox.
 
 ### Search and read
 
-Filters are combined with AND. **OR Criteria** accepts a JSON array such as `[{"from":"accounts@example.org"},{"subject":"Invoice"}]`. **NOT Criteria** accepts a single object such as `{"subject":"Reminder"}`. Nested groups accept server-side criteria only. Use separate top-level attachment filters for file names, MIME types and wildcards such as `image/*`. **Ignore Embedded Images** decides whether they also match images inside the HTML text, such as a logo in a signature.
+Filters are combined with AND. **OR Criteria** accepts a JSON array such as `[{"from":"accounts@example.org"},{"subject":"Invoice"}]`. **NOT Criteria** accepts a single object such as `{"subject":"Reminder"}`. Nested groups accept server-side criteria only. Use separate top-level attachment filters for file names, MIME types and wildcards such as `image/*`. **Ignore Embedded Images** decides whether they also match images inside the HTML text, such as a logo in a signature. The option also applies to `hasAttachments` in **AI Compact**.
 
 **Since** is inclusive and **Before** is exclusive. **Last Days** includes today in UTC. IMAP searches use calendar days. **Additional Folders** takes one path per line. Single-folder results use UID order. Multi-folder results use IMAP internal dates. **Offset** starts at zero and is applied after attachment matching. A mailbox can change between pages. **Count** ignores pagination and returns a single total. A message that is moved or deleted after the search is left out of the output.
 
@@ -165,7 +165,7 @@ The original message stays unchanged and is not marked as answered, because noth
 
 Separate executions can run in parallel. Make steps such as creating a folder safe to repeat, and limit concurrency in n8n if a backlog could start many at once.
 
-A message above the credential's size limit arrives with its metadata, `contentSkipped: true` and `skipReason: "sizeLimitExceeded"`. The headers are included nevertheless if you selected them. If the server fails to deliver a message five times in a row, it arrives after about a minute with `skipReason: "unreadable"` so that later messages are not held back. If there is a filter and even the sender and subject are missing, it only appears in the log. `skipReason: "removed"` means that the message had already been moved or deleted. Check `{{ $json.contentSkipped === true }}` before processing content.
+A message above the credential's size limit arrives with its metadata, `contentSkipped: true` and `skipReason: "sizeLimitExceeded"`. The headers are included nevertheless if you selected them. If a message cannot be loaded or evaluated five times in a row, it arrives after about a minute with `skipReason: "unreadable"` so that later messages are not held back. Before loading it for the last time, the trigger checks with another message of the folder whether the server delivers anything at all. So it skips nothing during a general outage. If the damaged message is the only one in the folder, it arrives together with the next one. If there is a filter and even the sender and subject are missing, it only appears in the log. `skipReason: "removed"` means that the message had already been moved or deleted. Check `{{ $json.contentSkipped === true }}` before processing content.
 
 IDLE wakes the watcher on changes and the periodic check catches missed notifications. Polling uses only the configured interval. Transient failures reconnect with backoff.
 

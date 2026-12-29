@@ -2,15 +2,16 @@ import { buffer } from 'node:stream/consumers';
 import type { ImapFlow } from 'imapflow';
 import type { IDataObject, INodeExecutionData, ITriggerFunctions } from 'n8n-workflow';
 import type { Attempts } from './attempts';
+import { LocalFailure } from './errors';
 import { integer, jsonSafe } from './policy';
 import { Budget, DownloadLimitError, type Part } from './parts';
-import { parseRawEmail } from './parser';
+import { readEmail, storeFiles } from './parser';
 import type { TextLinks } from './htmlText';
 import { headerInfo, wantsHeaderInfo, type HeaderOptions } from './headerInfo';
 import { nodeVersion } from './version';
 import { unreadable } from './watch';
 
-type ContentOptions = NonNullable<Parameters<typeof parseRawEmail>[3]>;
+type ContentOptions = NonNullable<Parameters<typeof readEmail>[2]>;
 type Content = { row: INodeExecutionData; raw?: Buffer };
 
 /** A message that nobody could check does not start the workflow, but it must not vanish silently. */
@@ -39,13 +40,13 @@ export async function withContent(
 		return { row: { json: { ...item, contentSkipped: true, ...details } } };
 	};
 	// One unreadable message must not hold back every later arrival.
-	if (attempts.gaveUp(uid)) return skip('the server could not deliver it', unreadable);
+	if (attempts.gaveUp(uid)) return skip('it could not be read', unreadable);
 	const tooLarge = () =>
 		skip(`it exceeds ${maxBytes} bytes`, { skipReason: 'sizeLimitExceeded', maxBytes });
 	if (Number(item.size) > maxBytes) return tooLarge();
 	let raw: Buffer | undefined;
 	try {
-		raw = await attempts.read([uid], async () => {
+		raw = await attempts.load([uid], async () => {
 			try {
 				return await buffer(await new Budget(maxBytes).stream(client, uid));
 			} catch (error) {
@@ -61,12 +62,18 @@ export async function withContent(
 		throw error;
 	}
 	if (!raw) return tooLarge();
-	const parsed = await parseRawEmail(ctx, raw, uid, {
-		...options,
-		flags: item.flags as string[],
+	const source = raw;
+	const { json, files } = await attempts.evaluate(uid, async () => {
+		const email = await readEmail(source, uid, { ...options, flags: item.flags as string[] });
+		return { json: jsonSafe({ ...item, ...email.json }), files: email.files };
 	});
-	const json = jsonSafe({ ...item, ...parsed.json });
-	return { raw, row: { json, ...(parsed.binary ? { binary: parsed.binary } : {}) } };
+	try {
+		const binary = await storeFiles(ctx, files);
+		return { raw, row: { json, ...(binary ? { binary } : {}) } };
+	} catch {
+		// This concerns n8n and not the message, so it is tried again for as long as it takes.
+		throw new LocalFailure(`n8n could not store the files of UID ${uid}.`);
+	}
 }
 
 export type TriggerOptions = HeaderOptions & {
@@ -82,7 +89,7 @@ export type TriggerOptions = HeaderOptions & {
 async function loadHeaders(client: ImapFlow, uids: number[], attempts: Attempts) {
 	const headers = new Map<number, Buffer>();
 	for (const group of attempts.groups(uids))
-		await attempts.read(group, async () => {
+		await attempts.load(group, async () => {
 			for await (const m of client.fetch(group, { uid: true, headers: true }, { uid: true }))
 				if (m.headers) headers.set(m.uid, m.headers);
 		});
@@ -127,17 +134,19 @@ export async function rowsV2(
 		};
 		const attachments = files.get(uid);
 		let row: INodeExecutionData = { json: item };
-		let raw = headers.get(uid);
-		if (includeHeaders && raw) {
-			const { json } = await parseRawEmail(ctx, raw, uid, {
-				...parsing,
-				flags: item.flags as string[],
+		const header = headers.get(uid);
+		let raw = header;
+		if (includeHeaders && header)
+			row.json = await attempts.evaluate(uid, async () => {
+				const { json } = await readEmail(header, uid, {
+					...parsing,
+					flags: item.flags as string[],
+				});
+				// These are only the headers, so any text would come from a misread boundary.
+				delete json.textPlain;
+				delete json.textHtml;
+				return jsonSafe({ ...item, ...json, attachments });
 			});
-			// These are only the headers, so any text would come from a misread boundary.
-			delete json.textPlain;
-			delete json.textHtml;
-			row = { json: jsonSafe({ ...item, ...json, attachments }) };
-		}
 		if (includeBody) {
 			const content = await withContent(ctx, client, row.json, maxBytes, parsing, attempts);
 			row = content.row;
@@ -148,7 +157,7 @@ export async function rowsV2(
 		}
 		// Keep the IMAP parts reported by New Attachment.
 		if (item.attachments) row.json.attachments = item.attachments;
-		Object.assign(row.json, await headerInfo(raw, options));
+		Object.assign(row.json, await attempts.evaluate(uid, () => headerInfo(raw, options)));
 		rows.push(row);
 	}
 	return rows;

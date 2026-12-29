@@ -8,7 +8,7 @@ New nodes use node version 3. Saved nodes keep their version and the format of t
 
 - **A hostile HTML message can no longer crash n8n.** Deeply nested quotes, lists or links took minutes and gigabytes to convert, and a trigger with Include Body met the same message again after every restart. Above a limit, the text is now returned without layout.
 - **HTML messages with a file or an embedded image have a text again.** `textPlain` was missing, and with Remove HTML, Remove Quotes, Remove Signature or Maximum Text Length there was no content at all.
-- **A message that the server cannot deliver no longer blocks a trigger.** The activation goes on, and the message arrives after about a minute with `skipReason: "unreadable"`. This now also covers its envelope, its headers and version 1 triggers. A message that was moved away in the meantime arrives at once with `skipReason: "removed"`.
+- **A message that cannot be loaded or evaluated no longer blocks a trigger.** The activation goes on, and the message arrives after about a minute with `skipReason: "unreadable"`. This now also covers its envelope, its headers and version 1 triggers. While the server delivers no message at all, the trigger waits and skips nothing. A message that was moved away in the meantime arrives at once with `skipReason: "removed"`.
 - **Expected UIDVALIDITY** also protects Bulk Move and Bulk Mark Read. The field was hidden there and its value ignored.
 - **AI Compact** and the quote in a reply draft are no longer empty if the plain text version of a message is blank, and no longer consist of the footer only if a separate one follows the HTML.
 - **A lasting outage of a trigger is reported once** as a failed execution, which also starts the error workflow. Before, there was one line in the log. After a refused login, the trigger waits longer before it tries again.
@@ -23,6 +23,7 @@ New nodes use node version 3. Saved nodes keep their version and the format of t
 - `Inbox` under Allowed Folders permits `INBOX`, and naming the inbox twice no longer counts or watches it twice.
 - Attachment filters accept `*/*`, surrounding spaces and umlauts composed of two characters.
 - Shortened text no longer ends with half an emoji, which some programs reject as invalid JSON.
+- Calendar events with a duration end at the right time if the clock changes in between. An invitation with an extreme duration or thousands of entries no longer blocks n8n.
 - Text no longer contains the data of images embedded in the HTML. The members of address groups are listed. An unreadable date is left out instead of being replaced by the current time.
 
 ### New in node version 3

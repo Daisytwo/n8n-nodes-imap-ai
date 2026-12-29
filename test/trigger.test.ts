@@ -22,7 +22,32 @@ const server = vi.hoisted(() => ({
 	clients: [] as any[],
 	/** Like some servers, only report new mail after another command. */
 	lazy: false,
+	/** Login and search work, but no message can be read. */
+	down: false,
+	/** Whether the evaluation of these bytes fails in n8n. */
+	unparsable: (_raw: string) => false,
 }));
+vi.mock('../nodes/Imap/helpers/message', async (original) => {
+	const real = await original<typeof import('../nodes/Imap/helpers/message')>();
+	return {
+		...real,
+		parseMessage: async (...args: Parameters<typeof real.parseMessage>) => {
+			if (server.unparsable(String(args[0]))) throw new RangeError('private parser message');
+			return real.parseMessage(...args);
+		},
+	};
+});
+vi.mock('../nodes/Imap/helpers/headerInfo', async (original) => {
+	const real = await original<typeof import('../nodes/Imap/helpers/headerInfo')>();
+	return {
+		...real,
+		headerInfo: async (...args: Parameters<typeof real.headerInfo>) => {
+			if (args[0] && real.wantsHeaderInfo(args[1]) && server.unparsable(String(args[0])))
+				throw new RangeError('private header message');
+			return real.headerInfo(...args);
+		},
+	};
+});
 vi.mock('imapflow', async () => {
 	const { EventEmitter } = await import('node:events');
 	const failure = () =>
@@ -37,7 +62,8 @@ vi.mock('imapflow', async () => {
 				server.clients.push(this);
 			}
 			get mailbox() {
-				return { uidValidity: 7n, uidNext: Math.max(0, ...server.mails.keys()) + 1, path: 'INBOX' };
+				const uidNext = Math.max(0, ...server.mails.keys()) + 1;
+				return { uidValidity: 7n, uidNext, exists: server.mails.size, path: 'INBOX' };
 			}
 			async connect() {
 				server.connect?.();
@@ -62,7 +88,7 @@ vi.mock('imapflow', async () => {
 				for (const uid of ids) {
 					const mail = server.mails.get(uid);
 					if (!mail) continue;
-					if (mail.broken === kind) throw failure();
+					if (mail.broken === kind || server.down) throw failure();
 					yield {
 						uid,
 						flags: new Set(),
@@ -76,13 +102,22 @@ vi.mock('imapflow', async () => {
 					};
 				}
 			}
+			async fetchOne(range: string, { source }: any, { uid: byUid }: any = {}) {
+				const all = [...server.mails.keys()];
+				const uid = byUid ? Number(range) : all[Number(range) - 1];
+				const mail = server.mails.get(uid);
+				if (!mail) return false;
+				server.requests.push((source ? 'start ' : 'number ') + uid);
+				if (source && (mail.broken || server.down)) throw failure();
+				return { uid, seq: all.indexOf(uid) + 1, source: source && Buffer.from(mail.raw) };
+			}
 			async download(id: string) {
 				const uid = Number(id);
 				server.requests.push('body ' + uid);
 				const mail = server.mails.get(uid);
 				if (mail?.fleeting) server.mails.delete(uid);
 				if (!server.mails.has(uid)) return {};
-				if (mail.broken === 'body') throw failure();
+				if (mail.broken === 'body' || server.down) throw failure();
 				return { content: Readable.from([Buffer.from(mail.raw)]) };
 			}
 			async logout() {
@@ -142,7 +177,7 @@ const offline = () => {
 };
 afterEach(() => {
 	vi.useRealTimers();
-	Object.assign(server, { connect: undefined, lazy: false });
+	Object.assign(server, { connect: undefined, lazy: false, down: false, unparsable: () => false });
 	server.mails.clear();
 	for (const list of [server.opened, server.options, server.requests, server.clients])
 		list.length = 0;
@@ -180,10 +215,29 @@ describe('a message that the server cannot deliver', () => {
 	it('delays each of several messages by about a minute', async () => {
 		vi.useFakeTimers();
 		for (const uid of [1, 2, 3]) arrive(uid, { broken: 'envelope' });
-		const saveFailedExecution = vi.fn();
-		const t = await start({}, after(0), { saveFailedExecution });
+		for (let uid = 4; uid < 40; uid++) arrive(uid);
+		const t = await start();
 		await minutes(4);
-		expect(uids(t).sort()).toEqual([1, 2, 3]);
+		expect(uids(t)).toHaveLength(39);
+		expect(t.json().filter((x: any) => x.contentSkipped)).toMatchObject(
+			[1, 2, 3].map(() => skipped),
+		);
+		await t.stop();
+	});
+	it('waits for another message to be told from a server that is down', async () => {
+		vi.useFakeTimers();
+		arrive(1, { broken: 'body' });
+		const saveFailedExecution = vi.fn();
+		const t = await start({ options: { includeBody: true } }, after(0), { saveFailedExecution });
+		await minutes(60);
+		expect(uids(t)).toEqual([]);
+		expect(saveFailedExecution).toHaveBeenCalledOnce();
+		arrive(2);
+		await minutes(3);
+		expect(t.json()).toMatchObject([
+			{ uid: 1, subject: 'Mail 1', ...skipped },
+			{ uid: 2, textPlain: 'Text 2' },
+		]);
 		await t.stop();
 	});
 	it('is only logged if nobody can check it against a filter', async () => {
@@ -217,6 +271,131 @@ describe('a message that the server cannot deliver', () => {
 			{ uid: 1, subject: 'Mail 1', contentSkipped: true, skipReason: 'removed' },
 			{ uid: 2, textPlain: 'Text 2', senderCheck: { dmarc: 'pass' } },
 		]);
+		await t.stop();
+	});
+});
+
+describe('a message that n8n cannot evaluate', () => {
+	const body = { includeBody: true };
+	const cases: Array<[string, Record<string, any>, number, string]> = [
+		['with its body', { options: body }, 3, 'body 1'],
+		['in older nodes', { options: body }, 2, 'body 1'],
+		['in version 1', { fetchOptions: body }, 1, 'body 1'],
+		['with only its headers', { options: { includeHeaders: true } }, 3, 'headers 1,2'],
+		['with a sender check', { options: { includeSenderCheck: true } }, 3, 'headers 1,2'],
+		['in its own execution', { options: { ...body, separateExecutions: true } }, 3, 'body 1'],
+	];
+	const evaluate = async (failures: number, params: Record<string, any>, typeVersion: number) => {
+		vi.useFakeTimers();
+		for (const uid of [1, 2]) arrive(uid);
+		let left = failures;
+		server.unparsable = (text) => text.includes('Mail 1') && left-- > 0;
+		const activation = start(params, after(0), { typeVersion });
+		await vi.advanceTimersByTimeAsync(1000);
+		const t = await activation;
+		await minutes(10);
+		await t.stop();
+		return t;
+	};
+	it.each(cases)('is given up after five attempts %s', async (_name, params, version, request) => {
+		const t = await evaluate(Infinity, params, version);
+		const [first, second, ...others] = t.json();
+		expect(first).toMatchObject({ uid: 1, contentSkipped: true, skipReason: 'unreadable' });
+		expect(second).toMatchObject({ uid: 2, subject: 'Mail 2' });
+		if (request.startsWith('body')) expect(second.textPlain).toBe('Text 2');
+		expect(second).not.toHaveProperty('contentSkipped');
+		expect(others).toEqual([]);
+		expect(t.state[key()].last).toBe(2);
+		expect(server.requests.filter((x) => x === request)).toHaveLength(5);
+		const log = JSON.stringify(t.ctx.logger.warn.mock.calls);
+		expect(log).toContain('UID 1 could not be read');
+		expect(log).not.toContain('private');
+	});
+	it('is given up if only the headers of a large message are read', async () => {
+		vi.useFakeTimers();
+		arrive(1, { size: 50 * 1024 * 1024 });
+		arrive(2);
+		server.unparsable = (text) => text.includes('Mail 1');
+		const options = { ...body, includeHeaders: true, separateExecutions: true };
+		const activation = start({ options });
+		await vi.advanceTimersByTimeAsync(1000);
+		const t = await activation;
+		await minutes(10);
+		expect(t.json()).toMatchObject([
+			{ uid: 1, subject: 'Mail 1', skipReason: 'unreadable' },
+			{ uid: 2, textPlain: 'Text 2', headers: { subject: 'Mail 2' } },
+		]);
+		expect(t.ctx.emit).toHaveBeenCalledTimes(2);
+		await t.stop();
+	});
+	it('is given up if the server describes it in a way that nobody understands', async () => {
+		vi.useFakeTimers();
+		arrive(1, { structure: { type: 'multipart/mixed', childNodes: 5 } });
+		arrive(2);
+		const t = await start({ options: { includeHeaders: true } });
+		await minutes(10);
+		expect(t.json().sort((a: any, b: any) => a.uid - b.uid)).toMatchObject([
+			{ uid: 1, skipReason: 'unreadable' },
+			{ uid: 2, subject: 'Mail 2' },
+		]);
+		await t.stop();
+	});
+	it.each(cases)('is complete if a later attempt succeeds %s', async (_name, params, version) => {
+		const t = await evaluate(4, params, version);
+		expect(uids(t)).toEqual([1, 2]);
+		expect(t.json()[0]).toMatchObject({ subject: 'Mail 1' });
+		expect(t.json()[0]).not.toHaveProperty('contentSkipped');
+	});
+});
+
+describe('a failure that does not belong to a message', () => {
+	it.each([
+		['only the envelope is needed', {}],
+		['a filter is set', { filters: { subject: 'mail' } }],
+		['the headers are read', { options: { includeHeaders: true } }],
+		['the body is read', { options: { includeBody: true } }],
+	])('skips nothing while the server delivers no message and %s', async (_name, params) => {
+		vi.useFakeTimers();
+		arrive(1);
+		const saveFailedExecution = vi.fn();
+		const t = await start(params, after(1), { saveFailedExecution });
+		server.down = true;
+		for (const uid of [2, 3, 4]) arrive(uid);
+		await minutes(60);
+		expect(uids(t)).toEqual([]);
+		expect(saveFailedExecution).toHaveBeenCalledOnce();
+		server.down = false;
+		await minutes(2);
+		expect(uids(t)).toEqual([2, 3, 4]);
+		expect(JSON.stringify(t.json())).not.toContain('contentSkipped');
+		await t.stop();
+	});
+	it('keeps trying if n8n cannot store the files', async () => {
+		vi.useFakeTimers();
+		const file = 'Content-Type: application/pdf; name=a.pdf\r\n\r\nPDF\r\n--b--';
+		for (const uid of [1, 2]) arrive(uid, { raw: raw(uid).replace(/--b--$/, '--b\r\n' + file) });
+		let full = true;
+		const prepareBinaryData = vi.fn(async (_data: Buffer, fileName: string) => {
+			if (full) throw new Error('private disk path');
+			return { fileName };
+		});
+		const activation = start({ fetchOptions: { includeAttachments: true } }, after(0), {
+			typeVersion: 1,
+			helpers: { prepareBinaryData },
+		});
+		await vi.advanceTimersByTimeAsync(1000);
+		const t = await activation;
+		await minutes(60);
+		expect(uids(t)).toEqual([]);
+		const [[message]] = t.ctx.logger.error.mock.calls;
+		expect(message).toContain('could not store the files of UID 1');
+		full = false;
+		await minutes(2);
+		const rows = t.ctx.emit.mock.calls.flatMap(([[list]]) => list);
+		expect(rows).toMatchObject(
+			[1, 2].map((uid) => ({ json: { uid }, binary: { attachment_0: { fileName: 'a.pdf' } } })),
+		);
+		expect(JSON.stringify(rows)).not.toContain('contentSkipped');
 		await t.stop();
 	});
 });

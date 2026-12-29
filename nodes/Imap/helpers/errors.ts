@@ -6,6 +6,9 @@ type Refusal = Error & {
 	serverResponseCode?: string;
 };
 
+/** A failure described by this package. Its message may appear in the log of n8n. */
+export class LocalFailure extends Error {}
+
 const reasons: Record<string, string> = {
 	ALREADYEXISTS: 'The folder already exists.',
 	APPENDLIMIT: 'The message is too large for this server.',

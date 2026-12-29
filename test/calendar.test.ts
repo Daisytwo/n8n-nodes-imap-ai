@@ -181,6 +181,58 @@ describe('times in UTC', () => {
 			'DTSTART;TZID=Europe/Berlin:20260711T113000\r\nDTEND;TZID=America/New_York:20260711T140000';
 		expect(times(flight)).toEqual(['2026-07-11T09:30:00.000Z', '2026-07-11T18:00:00.000Z']);
 	});
+	const lasting = (duration: string, start: string, tzid = 'Europe/Berlin', zones = '') => {
+		const [e] = events(
+			wrap(
+				[zones, event('a', `DTSTART;TZID=${tzid}:${start}\r\nDURATION:${duration}`)].join('\r\n'),
+			),
+		);
+		const seconds = (Date.parse(e.endUtc!) - Date.parse(e.startUtc!)) / 1000;
+		return { start: e.startUtc, end: e.end, seconds };
+	};
+	it.each([
+		// The clock changes during the first and the last one.
+		['20260329T013000', '2026-03-29T00:30:00.000Z', '2026-03-29T04:30:00'],
+		['20260412T013000', '2026-04-11T23:30:00.000Z', '2026-04-12T03:30:00'],
+		['20261025T023000', '2026-10-25T00:30:00.000Z', '2026-10-25T03:30:00'],
+	])('last exactly two hours from %s in Berlin with PT2H', (local, start, end) => {
+		expect(lasting('PT2H', local)).toEqual({ start, end, seconds: 7200 });
+		expect(lasting('PT2H', local, 'W. Europe Standard Time', outlook)).toEqual({
+			start,
+			end,
+			seconds: 7200,
+		});
+	});
+	it.each([
+		['P1D', '20260328T120000', '2026-03-29T12:00:00', 23],
+		['PT24H', '20260328T120000', '2026-03-29T13:00:00', 24],
+		['P1W', '20260325T120000', '2026-04-01T12:00:00', 167],
+		['P1D', '20261024T120000', '2026-10-25T12:00:00', 25],
+		['PT24H', '20261024T120000', '2026-10-25T11:00:00', 24],
+		['P1DT2H', '20261024T120000', '2026-10-25T14:00:00', 27],
+		// The night with two hours between two and three.
+		['PT2H', '20261025T013000', '2026-10-25T02:30:00', 2],
+	])('treat days as days of the calendar with %s from %s', (duration, local, end, hours) => {
+		for (const [tzid, zones] of [
+			['Europe/Berlin', ''],
+			['W. Europe Standard Time', outlook],
+		])
+			expect(lasting(duration, local, tzid, zones)).toMatchObject({ end, seconds: hours * 3600 });
+	});
+	it('use the first of two equal times in described zones too', () => {
+		const start = 'DTSTART;TZID=W. Europe Standard Time:20261025T023000';
+		expect(times(start, outlook)[0]).toBe('2026-10-25T00:30:00.000Z');
+	});
+	it.each([
+		['DTSTART:20260329T013000\r\nDURATION:PT2H', '2026-03-29T03:30:00'],
+		['DTSTART:20260329T013000Z\r\nDURATION:P1DT2H', '2026-03-30T03:30:00Z'],
+		['DTSTART;VALUE=DATE:20260328\r\nDURATION:P2D', '2026-03-30'],
+		['DTSTART;VALUE=DATE:20260328', '2026-03-29'],
+		['DTSTART;TZID=Europe/Berlin:20260329T013000', '2026-03-29T01:30:00'],
+		['DTSTART:20260329T013000Z\r\nDTEND:20260329T020000Z', '2026-03-29T02:00:00Z'],
+	])('keep the local end of %s', (lines, end) => {
+		expect(events(wrap(event('a', lines)))[0].end).toBe(end);
+	});
 	it.each([
 		['whole days', 'DTSTART;VALUE=DATE:20260711'],
 		['a time without a zone', 'DTSTART:20260711T113000'],
@@ -204,4 +256,19 @@ describe('times in UTC', () => {
 		expect(events(wrap([...many, ...list].join('\r\n')))).toHaveLength(100);
 		expect(Date.now() - started).toBeLessThan(15000);
 	}, 30000);
+	it('do not block n8n with hostile durations or thousands of entries', () => {
+		const started = Date.now();
+		for (const start of ['TZID=Europe/Berlin:20260711T113000', 'VALUE=DATE:20260711'])
+			for (const days of ['9'.repeat(10), '9'.repeat(400)]) {
+				const [e] = events(wrap(event('a', `DTSTART;${start}\r\nDURATION:P${days}D`)));
+				expect(e.start).toContain('2026-07-11');
+				expect([e.end, e.endUtc]).toEqual([undefined, undefined]);
+			}
+		const list = Array.from({ length: 5000 }, (_, i) => [
+			event('a' + i, 'DTSTART:20260711T113000Z'),
+			event('b' + i, 'DTSTART:20260711T113000Z\r\nRECURRENCE-ID:20260711T113000Z'),
+		]);
+		expect(events(wrap(list.flat().join('\r\n')))).toHaveLength(10000);
+		expect(Date.now() - started).toBeLessThan(5000);
+	}, 60000);
 });

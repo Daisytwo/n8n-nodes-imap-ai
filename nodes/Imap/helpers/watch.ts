@@ -45,7 +45,7 @@ export async function scan(
 	// New messages that nobody could check against the filter.
 	const unchecked: number[] = [];
 	const result = { state, items, files, unchecked };
-	attempts.start(validity);
+	attempts.start(client);
 	// New mail subscriptions begin at activation. Never replay a different UID generation.
 	if (!old && !changes && client.mailbox.uidNext > 0) {
 		state.last = client.mailbox.uidNext - 1;
@@ -74,7 +74,7 @@ export async function scan(
 				items.push({ ...base, uid: m.uid, event: 'flags', flags, previous });
 		}
 	for (const group of attempts.groups(arrived))
-		await attempts.read(group, async () => {
+		await attempts.load(group, async () => {
 			for await (const m of client.fetch(
 				group,
 				{
@@ -132,7 +132,7 @@ export async function scan(
 	}
 	return result;
 }
-/** Marks a message whose content the server could not deliver. */
+/** Marks a message that nobody could read. */
 export const unreadable = { contentSkipped: true, skipReason: 'unreadable' };
 const flagList = (flags?: Set<string>) =>
 	[...(flags ?? [])].filter((flag) => flag !== '\\Recent').sort();

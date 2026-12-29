@@ -27,6 +27,7 @@ vi.mock('imapflow', async () => {
 				return {
 					uidValidity: 7n,
 					uidNext: Math.max(0, ...server.mails.keys()) + 1,
+					exists: server.mails.size,
 					path: 'INBOX',
 				};
 			}
@@ -39,6 +40,14 @@ vi.mock('imapflow', async () => {
 			async noop() {}
 			async search() {
 				return [...server.mails.keys()];
+			}
+			async fetchOne(range: string, _query: object, options: { uid?: boolean } = {}) {
+				const all = [...server.mails.keys()];
+				const uid = options.uid ? Number(range) : all[Number(range) - 1];
+				const mail = server.mails.get(uid);
+				if (!mail) return false;
+				if (!options.uid && mail.broken) throw new Error('private server reply');
+				return { uid, seq: all.indexOf(uid) + 1, source: Buffer.from(mail.raw) };
 			}
 			async *fetch(ids: number[], query: any) {
 				// Servers may answer in any order.

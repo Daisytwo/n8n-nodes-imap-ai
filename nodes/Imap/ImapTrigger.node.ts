@@ -150,7 +150,7 @@ async function watch(
 				attempts: scanning,
 			});
 			stage = 'reading message content';
-			reading.start(state.validity);
+			reading.start(client);
 			const size = options.separateExecutions ? 1 : batch;
 			// Save progress with every emitted group of new messages. Snapshots of flags and
 			// removals are only valid as a whole.

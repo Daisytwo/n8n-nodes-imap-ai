@@ -197,10 +197,15 @@ describe('embedded images', () => {
 		expect(await found({ hasAttachment: true, ignoreEmbedded: false })).toEqual(['file', 'logo']);
 		expect(await found({ hasAttachment: true }, 2)).toEqual(['file', 'logo']);
 		const options = { format: 'compact' };
-		const flags = async (version: number) =>
-			(await run(server(mails), 'search', { options }, version)).map((x) => x.hasAttachments);
+		const flags = async (version: number, searchFilters = {}) =>
+			(await run(server(mails), 'search', { options, searchFilters }, version)).map(
+				(x) => x.hasAttachments,
+			);
 		expect(await flags(3)).toEqual([true, false]);
 		expect(await flags(2)).toEqual([true, true]);
+		// The option of the search also applies to its output.
+		expect(await flags(3, { hasAttachment: true, ignoreEmbedded: false })).toEqual([true, true]);
+		expect(await flags(2, { ignoreEmbedded: true })).toEqual([true, false]);
 	});
 });
 

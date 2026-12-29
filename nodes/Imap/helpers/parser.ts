@@ -1,10 +1,5 @@
 import type { AddressObject, Attachment as MailAttachment, EmailAddress } from 'mailparser';
-import type {
-	IBinaryData,
-	IBinaryKeyData,
-	IExecuteFunctions,
-	ITriggerFunctions,
-} from 'n8n-workflow';
+import type { IBinaryKeyData, IExecuteFunctions, ITriggerFunctions } from 'n8n-workflow';
 import { plainHeaders } from './headerInfo';
 import { htmlText, type TextLinks } from './htmlText';
 import { parseMessage } from './message';
@@ -96,26 +91,25 @@ function withImages(html: string, attachments: MailAttachment[]) {
 	});
 }
 
-/**
- * Parst einen Raw-Email-Buffer (RFC822) und packt das Ergebnis plus
- * optional die Attachments in n8n-Binary-Data.
- */
-export async function parseRawEmail(
-	context: IExecuteFunctions | ITriggerFunctions,
+type ParseOptions = {
+	includeAttachments?: boolean;
+	attachmentFilter?: AttachmentFilter;
+	includeHeaders?: boolean;
+	/** All header values as decoded text instead of partly structured ones. */
+	plainHeaders?: boolean;
+	/** Pictures as data in the HTML instead of references to their Content-ID. */
+	embedImages?: boolean;
+	flags?: string[];
+	textLinks?: TextLinks;
+};
+type EmailFile = { key: string; name: string; contentType: string; content: Buffer };
+
+/** Parse a raw message. Its files are not stored in n8n yet. */
+export async function readEmail(
 	raw: Buffer,
 	uid: number,
-	options: {
-		includeAttachments?: boolean;
-		attachmentFilter?: AttachmentFilter;
-		includeHeaders?: boolean;
-		/** All header values as decoded text instead of partly structured ones. */
-		plainHeaders?: boolean;
-		/** Pictures as data in the HTML instead of references to their Content-ID. */
-		embedImages?: boolean;
-		flags?: string[];
-		textLinks?: TextLinks;
-	} = {},
-): Promise<{ json: ParsedEmailJson; binary?: IBinaryKeyData }> {
+	options: ParseOptions = {},
+): Promise<{ json: ParsedEmailJson; files: EmailFile[] }> {
 	const parsed = await parseMessage(raw, (html) => htmlText(html, options.textLinks ?? 'all'));
 
 	const json: ParsedEmailJson = {
@@ -147,35 +141,51 @@ export async function parseRawEmail(
 		}
 	}
 
-	let binary: IBinaryKeyData | undefined;
-
+	const files: EmailFile[] = [];
 	if (options.includeAttachments && parsed.attachments.length) {
 		const { maxSizeMB, ...filter } = options.attachmentFilter ?? {};
-		binary = {};
 		json.attachments = [];
-		let idx = 0;
 		for (const att of parsed.attachments) {
 			if (maxSizeMB && att.size > maxSizeMB * 1024 * 1024) continue;
 			const meta = describe(att);
 			if (!matching([{ ...meta, filename: meta.filename ?? '' }], filter).length) continue;
-			const key = `attachment_${idx}`;
-			const bin: IBinaryData = await context.helpers.prepareBinaryData(
-				att.content,
-				att.filename || `attachment_${idx}`,
-				meta.contentType,
-			);
-			binary[key] = bin;
+			const key = `attachment_${files.length}`;
+			files.push({
+				key,
+				name: att.filename || key,
+				contentType: meta.contentType,
+				content: att.content,
+			});
 			json.attachments.push({ ...meta, binaryKey: key });
-			idx++;
-		}
-		if (idx === 0) {
-			// Kein Attachment passte auf Filter — Binary-Block komplett weglassen
-			binary = undefined;
 		}
 	} else if (parsed.attachments.length) {
 		// Meta nur, kein Binary
 		json.attachments = parsed.attachments.map(describe);
 	}
+	return { json, files };
+}
 
-	return { json, binary };
+/** Store the files of a message in n8n. */
+export async function storeFiles(
+	{ helpers }: IExecuteFunctions | ITriggerFunctions,
+	files: EmailFile[],
+): Promise<IBinaryKeyData | undefined> {
+	const binary: IBinaryKeyData = {};
+	for (const { key, name, contentType, content } of files)
+		binary[key] = await helpers.prepareBinaryData(content, name, contentType);
+	return files.length ? binary : undefined;
+}
+
+/**
+ * Parst einen Raw-Email-Buffer (RFC822) und packt das Ergebnis plus
+ * optional die Attachments in n8n-Binary-Data.
+ */
+export async function parseRawEmail(
+	context: IExecuteFunctions | ITriggerFunctions,
+	raw: Buffer,
+	uid: number,
+	options: ParseOptions = {},
+): Promise<{ json: ParsedEmailJson; binary?: IBinaryKeyData }> {
+	const { json, files } = await readEmail(raw, uid, options);
+	return { json, binary: await storeFiles(context, files) };
 }
