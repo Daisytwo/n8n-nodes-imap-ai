@@ -19,7 +19,7 @@ jobs:
           - node: 24
             workflow: "2.50.10"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
@@ -37,7 +37,7 @@ jobs:
           java-version: "21"
       - name: Check out the tested CalDAV Pro 4.2.0 source
         if: matrix.node == 24
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: Daisytwo/n8n-nodes-caldav-pro
           ref: 9dab04cb1449b5d742278ad0dcb372dcb0cb39f1
