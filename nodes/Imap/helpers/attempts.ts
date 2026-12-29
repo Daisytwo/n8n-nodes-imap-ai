@@ -5,26 +5,6 @@ import { chunks } from './policy';
 const limit = 5;
 
 /**
- * Whether the server delivers any other message. As long as it does not, a damaged message looks
- * the same as a server that is partly down. The choice is random, because the other message may be
- * damaged as well.
- */
-async function delivers(client: ImapFlow, uid: number): Promise<boolean> {
-	const own = await client.fetchOne(String(uid), { uid: true }, { uid: true });
-	// It was moved or deleted in the meantime.
-	if (!own) return true;
-	const others = ((client.mailbox && client.mailbox.exists) || 1) - 1;
-	if (!others) return false;
-	const choice = 1 + Math.floor(Math.random() * others);
-	const other = await client.fetchOne(String(choice < own.seq ? choice : choice + 1), {
-		uid: true,
-		envelope: true,
-		source: { start: 0, maxLength: 1024 },
-	});
-	return !!other && !!other.source?.length;
-}
-
-/**
  * Finds a message that nobody can read, so that it does not hold back every later arrival. After a
  * failure of the server, new messages are loaded one by one to find the damaged one.
  */
@@ -34,6 +14,8 @@ export class Attempts {
 	private client?: ImapFlow;
 	private validity = '';
 	private single = false;
+	private unchecked = false;
+	private turn = 0;
 	private solved = false;
 
 	/** Call this for every new connection. UIDs of another folder generation name other messages. */
@@ -47,6 +29,8 @@ export class Attempts {
 		this.loading.clear();
 		this.evaluating.clear();
 		this.single = false;
+		this.unchecked = false;
+		this.turn = 0;
 	}
 	gaveUp(uid: number) {
 		return [this.loading, this.evaluating].some((failed) => (failed.get(uid) ?? 0) >= limit);
@@ -67,16 +51,47 @@ export class Attempts {
 		count.set(uid, (count.get(uid) ?? 0) + 1);
 		this.solved ||= this.gaveUp(uid);
 	}
+	/**
+	 * Whether the server delivers any other message. As long as it does not, a damaged message looks
+	 * the same as a server that is partly down. This starts with the newest message and continues
+	 * with older ones, because others may be damaged as well.
+	 */
+	private async delivers(client: ImapFlow, uid: number): Promise<boolean> {
+		const own = await client.fetchOne(String(uid), { uid: true }, { uid: true });
+		// It was moved or deleted in the meantime.
+		if (!own) return true;
+		const others = ((client.mailbox && client.mailbox.exists) || 1) - 1;
+		for (let i = 0; i < Math.min(others, 3) && client.usable; i++) {
+			const choice = others - (this.turn % others);
+			const query = { uid: true, envelope: true, source: { start: 0, maxLength: 1024 } };
+			const other = await client
+				.fetchOne(String(choice < own.seq ? choice : choice + 1), query)
+				.catch(() => false as const);
+			if (other && other.source?.length) return true;
+			this.turn++;
+		}
+		return false;
+	}
 	/** Load messages from the server. */
 	async load<T>(uids: number[], work: () => Promise<T>): Promise<T> {
+		const { client } = this;
 		const [uid] = uids;
 		const last = uids.length === 1 && this.loading.get(uid) === limit - 1;
-		if (last && this.client && !(await delivers(this.client, uid)))
-			throw new LocalFailure('The server delivers no message of this folder.');
+		// A message is only given up while others can be read. This is checked first, because a
+		// failed attempt can close the connection. The attempt itself never depends on the result.
+		let works = true;
+		if (last && client) {
+			works = !this.unchecked && (await this.delivers(client, uid).catch(() => false));
+			// The check can also close the connection. Then the next attempt goes without it.
+			this.unchecked = !works && !client.usable;
+		}
 		try {
-			return await work();
+			const result = await work();
+			this.loading.delete(uid);
+			return result;
 		} catch (error) {
 			this.single = true;
+			if (!works) throw new LocalFailure('A message could not be loaded, and no other one either.');
 			if (uids.length === 1) this.failed(this.loading, uid);
 			throw error;
 		}

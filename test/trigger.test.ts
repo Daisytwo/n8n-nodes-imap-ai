@@ -224,6 +224,30 @@ describe('a message that the server cannot deliver', () => {
 		);
 		await t.stop();
 	});
+	it.each([
+		['envelope', {}],
+		['headers', { includeHeaders: true }],
+		['body', { includeBody: true }],
+	] as const)('retries the only message after a temporary %s failure', async (broken, options) => {
+		vi.useFakeTimers();
+		arrive(1, { broken });
+		const t = await start({ options });
+		try {
+			await minutes(2);
+			expect(uids(t)).toEqual([]);
+			expect(t.state[key()].last).toBe(0);
+			// Reading this UID works again. No second message arrives to serve as a probe.
+			arrive(1);
+			await minutes(3);
+			expect(uids(t)).toEqual([1]);
+			expect(t.json()[0]).not.toHaveProperty('contentSkipped');
+			if (broken === 'body') expect(t.json()[0].textPlain).toBe('Text 1');
+			if (broken === 'headers') expect(t.json()[0].headers.subject).toBe('Mail 1');
+			expect(t.state[key()].last).toBe(1);
+		} finally {
+			await t.stop();
+		}
+	});
 	it('waits for another message to be told from a server that is down', async () => {
 		vi.useFakeTimers();
 		arrive(1, { broken: 'body' });
