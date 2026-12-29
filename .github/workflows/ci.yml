@@ -31,7 +31,7 @@ jobs:
       - run: npm run lint
       - run: npm run test:coverage
       - run: npm run check:package
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
