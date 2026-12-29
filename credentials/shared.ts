@@ -39,16 +39,14 @@ export const access: INodeProperties[] = [
 ];
 export function oauthFields(provider: 'google' | 'microsoft'): INodeProperties[] {
 	const google = provider === 'google';
+	const microsoft = (endpoint: string) =>
+		`=https://login.microsoftonline.com/{{$self["tenant"] || "common"}}/oauth2/v2.0/${endpoint}`;
 	return [
 		...Object.entries({
 			grantType: 'authorizationCode',
 			authentication: 'body',
-			authUrl: google
-				? 'https://accounts.google.com/o/oauth2/v2/auth'
-				: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
-			accessTokenUrl: google
-				? 'https://oauth2.googleapis.com/token'
-				: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
+			authUrl: google ? 'https://accounts.google.com/o/oauth2/v2/auth' : microsoft('authorize'),
+			accessTokenUrl: google ? 'https://oauth2.googleapis.com/token' : microsoft('token'),
 			scope: google
 				? 'https://mail.google.com/'
 				: 'offline_access https://outlook.office.com/IMAP.AccessAsUser.All',
@@ -59,6 +57,18 @@ export function oauthFields(provider: 'google' | 'microsoft'): INodeProperties[]
 			type: 'hidden' as const,
 			default: value,
 		})),
+		...(google
+			? []
+			: [
+					{
+						displayName: 'Tenant',
+						name: 'tenant',
+						type: 'string' as const,
+						default: 'common',
+						description:
+							'Directory (tenant) ID or domain of your organization, or "consumers" for personal accounts. Apps that are registered for a single organization do not work with "common".',
+					},
+				]),
 		{ displayName: 'Email', name: 'user', type: 'string', default: '', required: true },
 		...access,
 	];

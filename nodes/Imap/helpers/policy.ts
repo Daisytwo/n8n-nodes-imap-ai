@@ -1,5 +1,6 @@
 import type { IDataObject } from 'n8n-workflow';
 import type { ImapFlow } from 'imapflow';
+import { onFolder } from './errors';
 
 export type Policy = {
 	profile: 'readOnly' | 'assistant' | 'full';
@@ -28,22 +29,26 @@ export function names(raw: string): string[] {
 		),
 	);
 }
+/** The inbox is the only folder whose name is the same in upper and lower case. */
+export const folderPath = (path: string) => (/^inbox$/i.test(path) ? 'INBOX' : path);
+/** Folder paths with one per line, each of them only once. */
+export const folderPaths = (raw: string) => [...new Set(names(raw).map(folderPath))];
 export function policy(data: Record<string, unknown>): Policy {
 	const profile =
 		data.profile === 'full' || data.profile === 'assistant' ? data.profile : 'readOnly';
 	return {
 		profile,
-		folders: names(String(data.allowedFolders || '')),
+		folders: folderPaths(String(data.allowedFolders || '')),
 		maxResults: integer(data.maxResults ?? 250, 'Maximum results', 1, 5000),
 		maxBytes: integer(data.maxMB ?? 25, 'Maximum MB', 1, 512) * 1024 * 1024,
 	};
 }
 export function allowed(p: Policy, folder: string): boolean {
-	return !!folder.trim() && (!p.folders.length || p.folders.includes(folder));
+	return !!folder.trim() && (!p.folders.length || p.folders.includes(folderPath(folder)));
 }
 export function checkFolder(p: Policy, folder: string): string {
 	if (!allowed(p, folder)) throw new Error('Select a folder permitted by this credential');
-	return folder;
+	return folderPath(folder);
 }
 export function authorize(p: Policy, resource: string, op: string, confirm = false) {
 	const read: Record<string, string[]> = {
@@ -102,7 +107,7 @@ export async function select(client: ImapFlow, folder: string, expected?: string
 	const box =
 		client.mailbox && client.mailbox.path === folder
 			? client.mailbox
-			: await client.mailboxOpen(folder);
+			: await onFolder(folder, () => client.mailboxOpen(folder));
 	if (expected && String(box.uidValidity) !== expected)
 		throw new Error('UIDVALIDITY changed. Search again before using this UID.');
 	return box;

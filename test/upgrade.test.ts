@@ -22,14 +22,14 @@ function load(description: typeof action, input: INodeParameters, typeVersion = 
 	);
 }
 
-it('keeps the published credential, tool and node identities and offers version 2 for new nodes', () => {
+it('keeps the published credential, tool and node identities and offers version 3 for new nodes', () => {
 	expect(new ImapApi().name).toBe('imapApi');
 	expect(action.name).toBe('imap');
 	expect(action.usableAsTool).toBe(true);
 	expect(trigger.name).toBe('imapTrigger');
 	for (const node of [action, trigger]) {
-		expect(node.version).toEqual([1, 2]);
-		expect(node.defaultVersion).toBe(2);
+		expect(node.version).toEqual([1, 2, 3]);
+		expect(node.defaultVersion).toBe(3);
 		expect(load(node, {})).toMatchObject({ account: 'imapApi' });
 	}
 });
@@ -72,6 +72,37 @@ it.each(['copy', 'delete', 'flag', 'markRead', 'markUnread', 'move', 'unflag'])(
 		expect(v2).not.toHaveProperty('uids');
 	},
 );
+it.each(['bulkMove', 'bulkMarkRead', 'move', 'get'])(
+	'offers Expected UIDVALIDITY for %s',
+	(operation) => {
+		const saved = { resource: 'email', operation, uids: '7', uid: 7, uidValidity: '12' };
+		for (const version of [1, 2, 3]) expect(load(action, saved, version).uidValidity).toBe('12');
+	},
+);
+it('offers the same operations and settings in version 3 as in version 2', () => {
+	const { properties } = action;
+	for (const field of [...properties, ...trigger.properties]) {
+		const versions = field.displayOptions?.show?.['@version'];
+		if (versions) expect([[1], [2, 3]]).toContainEqual(versions);
+	}
+	// A setting that equals the default of its field still has to be saved.
+	for (const [operation, name, value] of [
+		['getThread', 'options', { includeSent: true }],
+		['get', 'options', { embedImages: false }],
+		['search', 'searchFilters', { ignoreEmbedded: true }],
+	] as const) {
+		const saved = { resource: 'email', operation, [name]: value };
+		const stored = NodeHelpers.getNodeParameters(
+			properties,
+			saved,
+			false,
+			false,
+			{ typeVersion: 3 },
+			action,
+		);
+		expect(stored?.[name]).toEqual(value);
+	}
+});
 it('retains version 1 download filters and trigger settings', () => {
 	const download = {
 		resource: 'download',

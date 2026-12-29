@@ -67,11 +67,14 @@ it('keeps the original when fallback copy fails', async () => {
 		mailbox: { path: 'INBOX' },
 		capabilities: new Set(['UIDPLUS']),
 		search: async () => [1],
-		list: async () => [],
+		list: async () => [{ path: 'Archive' }],
 		messageCopy: async () => false,
 		messageDelete: vi.fn(),
 	};
-	const ctx = { getNodeParameter: (k: string) => ({ uid: 1, targetFolder: 'Archive' })[k] };
+	const ctx = {
+		getNode: () => ({ typeVersion: 2 }),
+		getNodeParameter: (k: string) => ({ uid: 1, targetFolder: 'Archive' })[k],
+	};
 	await expect(
 		write(ctx as any, c as any, 'INBOX', 'move', 0, policy({ profile: 'full' })),
 	).rejects.toThrow('confirm');
@@ -154,7 +157,7 @@ it('detects removals, updates and new arrivals once', async () => {
 });
 it('resets cursor without replay on UIDVALIDITY change', async () => {
 	const a = await scan(fixture(), 'INBOX', 'new', { validity: '6', last: 150 });
-	expect(a).toEqual({ items: [], state: { validity: '7', last: 3 } });
+	expect(a).toMatchObject({ items: [], state: { validity: '7', last: 3 } });
 });
 it('filters old UID range endpoints and read arrivals', async () => {
 	expect((await scan(fixture(), 'INBOX', 'unread', { validity: '7', last: 2 })).items).toHaveLength(

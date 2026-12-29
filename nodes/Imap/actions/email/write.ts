@@ -1,5 +1,6 @@
 import type { ImapFlow } from 'imapflow';
 import type { IDataObject, IExecuteFunctions } from 'n8n-workflow';
+import { missingFolder, onFolder } from '../../helpers/errors';
 import { checkFolder, integer, jsonSafe, select, uids, type Policy } from '../../helpers/policy';
 import { resolveSequence, sequenceOps } from '../../helpers/uidSequence';
 import { compose, type DraftSource } from './draft';
@@ -24,7 +25,13 @@ export async function setFlags(client: ImapFlow, list: number[], flag: string, a
 }
 async function resolveTarget(client: ImapFlow, p: Policy, manual: string, special: string) {
 	if (manual) return checkFolder(p, manual);
-	const target = (await client.list()).find((b) => b.specialUse === special);
+	const boxes = await client.list();
+	const target =
+		boxes.find((b) => b.specialUse === special) ??
+		// Gmail has no archive folder. An archived message is one that is only in All Mail.
+		(special === '\\Archive' && client.capabilities.has('X-GM-EXT-1')
+			? boxes.find((b) => b.specialUse === '\\All')
+			: undefined);
 	if (!target) throw new Error('No matching special-use folder. Choose a destination explicitly.');
 	return checkFolder(p, target.path);
 }
@@ -45,15 +52,16 @@ async function isTrash(client: ImapFlow, path: string) {
 			);
 		});
 }
+async function folderExists(client: ImapFlow, path: string) {
+	return (await client.list()).some(
+		(box) =>
+			[path, namespacePrefix(client) + path].includes(box.path) &&
+			!['\\Noselect', '\\NonExistent'].some((x) => box.flags?.has(x)),
+	);
+}
 /** Returns whether the folder had to be created. Parallel runs may create the same one. */
 async function ensureFolder(client: ImapFlow, p: Policy, path: string) {
-	const prefix = namespacePrefix(client);
-	const usable = async () =>
-		(await client.list()).some(
-			(box) =>
-				[path, prefix + path].includes(box.path) &&
-				!['\\Noselect', '\\NonExistent'].some((x) => box.flags?.has(x)),
-		);
+	const usable = () => folderExists(client, path);
 	if (await usable()) return false;
 	if (p.profile !== 'full')
 		throw new Error('The target folder does not exist. Creating it requires Full Access.');
@@ -108,7 +116,9 @@ export async function write(
 			raw = await ctx.helpers.getBinaryDataBuffer(i, param('binaryProperty') || 'data');
 		} else raw = Buffer.from(param('rawMessage'), 'utf8');
 		if (!raw.length || raw.length > p.maxBytes) throw new Error('Empty or oversized message');
-		const result = await client.append(dest, raw, draft ? ['\\Draft'] : []);
+		// A draft is no new message, so it must not count as unread.
+		const flags = draft ? ['\\Draft', '\\Seen'] : [];
+		const result = await onFolder(dest, () => client.append(dest, raw, flags));
 		if (!result) throw new Error('APPEND not confirmed');
 		return jsonSafe({ appended: true, mailbox: dest, draft, result, uid: result.uid, ...details });
 	}
@@ -165,7 +175,10 @@ export async function write(
 		copy || fallback
 			? await client.messageCopy(list, target, byUid)
 			: await client.messageMove(list, target, byUid);
-	if (!result) throw new Error('Server did not confirm the requested transfer');
+	if (!result) {
+		if (!(await folderExists(client, target))) throw missingFolder(target);
+		throw new Error('Server did not confirm the requested transfer');
+	}
 	const mapped = list.every((x) => result.uidMap?.has(x));
 	if (fallback) {
 		if (!mapped)

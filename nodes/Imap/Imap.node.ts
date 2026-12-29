@@ -7,6 +7,7 @@ import type {
 import { NodeOperationError } from 'n8n-workflow';
 import { account, credentials, methods, open, safeLogout } from './helpers/connection';
 import { properties } from './descriptions';
+import { explain } from './helpers/errors';
 import { allowed, authorize, checkFolder, integer, jsonSafe, select } from './helpers/policy';
 import { Budget } from './helpers/parts';
 import * as boxes from './actions/mailbox';
@@ -93,8 +94,8 @@ export class Imap implements INodeType {
 		name: 'imap',
 		icon: 'file:imap.svg',
 		group: ['transform'],
-		version: [1, 2],
-		defaultVersion: 2,
+		version: [1, 2, 3],
+		defaultVersion: 3,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
 		description: 'Search and manage messages, files and calendar invitations via IMAP',
 		defaults: { name: 'IMAP (AI)' },
@@ -109,16 +110,23 @@ export class Imap implements INodeType {
 		const inputs = this.getInputData();
 		const out: INodeExecutionData[] = [];
 		let session: Awaited<ReturnType<typeof open>> | undefined;
+		let failure: Error | undefined;
 		try {
 			for (let i = 0; i < inputs.length; i++) {
 				try {
-					session ??= await open(this);
+					// Another attempt for every item could lock the account or take hours.
+					if (failure) throw failure;
+					session ??= await open(this).catch((error) => {
+						failure = error;
+						throw error;
+					});
 					for (const item of await route(this, session, i))
 						out.push({ ...item, json: jsonSafe(item.json), pairedItem: { item: i } });
 				} catch (err) {
+					const error = explain(err);
 					if (!this.continueOnFail())
-						throw new NodeOperationError(this.getNode(), err as Error, { itemIndex: i });
-					out.push(errorItem(this, i, err as Error));
+						throw new NodeOperationError(this.getNode(), error, { itemIndex: i });
+					out.push(errorItem(this, i, error));
 					if (session && !session.client.usable) {
 						await safeLogout(session.client);
 						session = undefined;

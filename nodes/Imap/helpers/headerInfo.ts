@@ -1,5 +1,5 @@
 import type { IDataObject } from 'n8n-workflow';
-import { simpleParser } from '../vendor';
+import { libmime, simpleParser } from '../vendor';
 
 export type HeaderOptions = {
 	includeSenderCheck?: boolean;
@@ -23,6 +23,18 @@ export function headerList(raw: Buffer): Header[] {
 				? [{ name: line.slice(0, colon).trim().toLowerCase(), value: line.slice(colon + 1).trim() }]
 				: [];
 		});
+}
+
+/** Every header as decoded text. Repeated headers, such as Received, become one line each. */
+export function plainHeaders(raw: Buffer): Record<string, string> {
+	const values = new Map<string, string[]>();
+	for (const { name, value } of headerList(raw)) {
+		const text = libmime.decodeWords(value);
+		const list = values.get(name);
+		if (list) list.push(text);
+		else values.set(name, [text]);
+	}
+	return Object.fromEntries([...values].map(([name, list]) => [name, list.join('\n')]));
 }
 
 /**

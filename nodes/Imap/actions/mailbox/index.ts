@@ -1,6 +1,7 @@
 import type { IExecuteFunctions, IDataObject } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
 import type { ImapFlow } from 'imapflow';
+import { onFolder } from '../../helpers/errors';
 
 /**
  * Mailbox-Actions: Discovery und Struktur-Management.
@@ -34,14 +35,16 @@ export async function mailboxStatus(
 	if (!name) {
 		throw new NodeOperationError(context.getNode(), 'Mailbox Name is required for status');
 	}
-	const s = await client.status(name, {
-		messages: true,
-		unseen: true,
-		recent: true,
-		uidNext: true,
-		uidValidity: true,
-		highestModseq: true,
-	});
+	const s = await onFolder(name, () =>
+		client.status(name, {
+			messages: true,
+			unseen: true,
+			recent: true,
+			uidNext: true,
+			uidValidity: true,
+			highestModseq: true,
+		}),
+	);
 	if (!s) throw new Error('IMAP STATUS failed');
 	return { mailbox: name, ...(s as unknown as IDataObject) };
 }
@@ -75,12 +78,12 @@ export async function renameMailbox(
 	from: string,
 	to: string,
 ): Promise<IDataObject> {
-	const res = await client.mailboxRename(from, to);
+	const res = await onFolder(from, () => client.mailboxRename(from, to));
 	return { renamed: true, ...(res as unknown as IDataObject) };
 }
 
 export async function deleteMailbox(client: ImapFlow, name: string): Promise<IDataObject> {
-	const res = await client.mailboxDelete(name);
+	const res = await onFolder(name, () => client.mailboxDelete(name));
 	return { deleted: true, ...(res as unknown as IDataObject) };
 }
 

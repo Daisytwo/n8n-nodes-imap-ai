@@ -8,6 +8,7 @@ import type {
 } from 'n8n-workflow';
 import type { ImapFlowOptions } from 'imapflow';
 import { ImapFlow } from '../vendor';
+import { isMissingFolder, LocalFailure } from './errors';
 import { allowed, checkFolder, policy } from './policy';
 
 type Context = IExecuteFunctions | ITriggerFunctions | ILoadOptionsFunctions;
@@ -65,16 +66,25 @@ export function config(data: Data, type: string): ImapFlowOptions {
 		maxIdleTime: 180000,
 	};
 }
-class ConnectionFailure extends Error {}
+export class ConnectionFailure extends LocalFailure {
+	constructor(
+		message: string,
+		/** The server refused the login, so repeating it soon could lock the account. */
+		readonly rejected = false,
+	) {
+		super(message);
+	}
+}
 // Only return controlled messages. Server responses may include account information.
 export function failureReason(error: unknown): string {
-	if (error instanceof ConnectionFailure) return error.message;
+	if (error instanceof LocalFailure) return error.message;
 	const e = error as
 		| { code?: string; authenticationFailed?: boolean; cause?: { code?: string } }
 		| undefined;
 	const code = String(e?.code || e?.cause?.code || '');
 	if (e?.authenticationFailed || code === 'AUTHENTICATIONFAILED')
 		return 'IMAP authentication failed. Check the user and password or reconnect OAuth2.';
+	if (isMissingFolder(error)) return 'The folder does not exist anymore. Check its path.';
 	if (['ENOTFOUND', 'EAI_AGAIN', 'ENODATA'].includes(code))
 		return 'IMAP DNS lookup failed. Check the host name.';
 	if (code === 'ECONNREFUSED') return 'IMAP connection refused. Check the host and port.';
@@ -105,26 +115,24 @@ export async function open(context: Context, idle = false) {
 	if (!types.includes(type)) throw new Error('Unknown IMAP account type');
 	const data = await context.getCredentials<Data>(type);
 	const permissions = policy(data);
-	const opts = { ...config(data, type), disableAutoIdle: !idle };
+	// Without an earlier start of IDLE, new mail right after a check would wait for 15 seconds.
+	const waiting = idle ? { autoIdleDelay: 500 } : { disableAutoIdle: true };
 	let client: ImapFlow;
 	try {
-		client = await connect(opts);
+		client = await connect({ ...config(data, type), ...waiting });
 	} catch (err) {
 		if (type === types[0] || !err.authenticationFailed)
-			throw new ConnectionFailure(failureReason(err));
+			throw new ConnectionFailure(failureReason(err), !!err.authenticationFailed);
 		let oauthTokenData;
 		try {
 			oauthTokenData = await context.helpers.refreshOAuth2Token.call(context, type);
 		} catch {
-			throw new ConnectionFailure('IMAP OAuth2 refresh failed. Reconnect the account.');
+			throw new ConnectionFailure('IMAP OAuth2 refresh failed. Reconnect the account.', true);
 		}
 		try {
-			client = await connect({
-				...config({ ...data, oauthTokenData }, type),
-				disableAutoIdle: !idle,
-			});
+			client = await connect({ ...config({ ...data, oauthTokenData }, type), ...waiting });
 		} catch (retry) {
-			throw new ConnectionFailure(failureReason(retry));
+			throw new ConnectionFailure(failureReason(retry), !!retry.authenticationFailed);
 		}
 	}
 	return { client, permissions, user: String(data.user || '') };

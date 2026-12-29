@@ -115,7 +115,7 @@ it('fetches envelopes only for new mail in a changed folder', async () => {
 		mailbox: { uidValidity: 2n },
 		search: async () => [1, 2],
 		async *fetch(ids: number[], query: any) {
-			requests.push([ids, query.envelope]);
+			requests.push([ids, !!query.envelope]);
 			for (const uid of ids) yield { uid, flags: new Set(['Seen']), envelope: { subject: 'new' } };
 		},
 	};
@@ -124,7 +124,7 @@ it('fetches envelopes only for new mail in a changed folder', async () => {
 		'INBOX',
 		'changed',
 		{ validity: '2', last: 1, flags: { 1: [], 3: [] } },
-		true,
+		{ detailed: true },
 	);
 	expect(requests).toEqual([
 		[[1], false],

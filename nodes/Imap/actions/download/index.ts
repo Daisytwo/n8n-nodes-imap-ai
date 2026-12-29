@@ -1,5 +1,6 @@
 import type { ImapFlow } from 'imapflow';
 import type { IExecuteFunctions, INodeExecutionData, IBinaryKeyData } from 'n8n-workflow';
+import { missingMessage } from '../../helpers/errors';
 import { parts, matching, Budget } from '../../helpers/parts';
 import { buffer } from 'node:stream/consumers';
 import { parseRawEmail, type AttachmentFilter } from '../../helpers/parser';
@@ -19,7 +20,7 @@ export async function download(
 		{ uid: true, envelope: true, bodyStructure: true, size: true },
 		{ uid: true },
 	);
-	if (!message) throw new Error('Message not found');
+	if (!message) throw missingMessage(uid, mailbox);
 	const subject = message.envelope?.subject;
 	const base = {
 		mailbox,
@@ -59,7 +60,8 @@ export async function download(
 			...(binary ? { binary } : {}),
 		};
 	}
-	const attachments = matching(parts(message.bodyStructure), filter);
+	// Get also lists the files inside of a forwarded message, so their numbers have to work here.
+	const attachments = matching(parts(message.bodyStructure, !!filter.part), filter);
 	const binary: IBinaryKeyData = {};
 	const metadata = [];
 	for (const a of attachments) {

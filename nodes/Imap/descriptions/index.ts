@@ -104,6 +104,28 @@ const includeHeaders = toggle(
 	'Include Headers',
 	'return message headers, even without the body',
 );
+// The next three are only needed to deviate from what the version of the node does by default.
+const embedImages = toggle(
+	'embedImages',
+	'Embed Images in HTML',
+	'put embedded images into the HTML as data instead of keeping their cid: references. Older nodes do this unless you turn it off here.',
+);
+const ignoreEmbedded = {
+	...toggle(
+		'ignoreEmbedded',
+		'Ignore Embedded Images',
+		'leave out images inside the HTML text, such as a logo in a signature. New nodes do this when they look for attachments unless you turn it off here.',
+	),
+	default: true,
+};
+const includeSent = {
+	...toggle(
+		'includeSent',
+		'Include Sent Folder',
+		'also search the sent folder, so that your own replies are part of the thread. New nodes do this unless you turn it off here.',
+	),
+	default: true,
+};
 const headerInfo = [
 	toggle(
 		'includeSenderCheck',
@@ -135,6 +157,7 @@ const readOptions = [
 	}),
 	includeHeaders,
 	...headerInfo,
+	embedImages,
 	textLinks,
 	toggle('stripHtml', 'Remove HTML', 'omit the HTML version'),
 	toggle('stripSignature', 'Remove Signature', 'cut the text at a standard signature separator'),
@@ -159,6 +182,7 @@ const searchFields = [
 	),
 	field('filename', 'Attachment Filename Contains'),
 	field('mimeType', 'Attachment MIME Type', { placeholder: 'application/pdf or image/*' }),
+	ignoreEmbedded,
 	field('since', 'Since (Inclusive)', { placeholder: 'YYYY-MM-DD' }),
 	field('before', 'Before (Exclusive)', { placeholder: 'YYYY-MM-DD' }),
 	num('lastDays', 'Last Days Including Today (UTC)', 7),
@@ -284,7 +308,7 @@ export const properties: INodeProperties[] = [
 	{
 		...num('uid', 'UID', 0),
 		required: true,
-		displayOptions: { show: { resource: ['email'], operation: sequenceOps, '@version': [2] } },
+		displayOptions: { show: { resource: ['email'], operation: sequenceOps, '@version': [2, 3] } },
 	},
 	field('uids', 'UIDs', {
 		required: true,
@@ -293,7 +317,7 @@ export const properties: INodeProperties[] = [
 		description: 'One UID, a comma-separated list or an ascending IMAP UID range',
 	}),
 	field('uidValidity', 'Expected UIDVALIDITY', {
-		displayOptions: show(messageResources, uidOps),
+		displayOptions: show(messageResources, [...uidOps, 'bulkMove', 'bulkMarkRead']),
 		description: 'Optional folder generation from Search. Reject stale UIDs if it changed.',
 	}),
 	field('uids', 'UIDs', {
@@ -342,7 +366,7 @@ export const properties: INodeProperties[] = [
 		displayOptions: show(['email'], ['getLatest']),
 	},
 	{
-		...collection('options', 'Options', [...readOptions, ...paging, includeBody]),
+		...collection('options', 'Options', [...readOptions, ...paging, includeBody, includeSent]),
 		displayOptions: show(['email'], ['getThread']),
 	},
 	{
@@ -360,6 +384,14 @@ export const properties: INodeProperties[] = [
 	{
 		...collection('attachmentFilter', 'Attachment Filter', [
 			...searchFields.filter((x) => ['filename', 'mimeType'].includes(x.name)),
+			...[
+				ignoreEmbedded,
+				field('part', 'Part Number', {
+					placeholder: '2 or 2,3',
+					description:
+						'Only these parts, as listed in the attachments of a message. Separate several with commas.',
+				}),
+			].map((x) => ({ ...x, displayOptions: { show: { '@version': [2, 3] } } })),
 			{
 				...num('maxSizeMB', 'Max Size (MB)', 25, 0),
 				displayOptions: { show: { '@version': [1] } },
@@ -431,50 +463,53 @@ export const properties: INodeProperties[] = [
 	},
 ];
 
-export function forVersion(version: number, fields: INodeProperties[]): INodeProperties[] {
+export function forVersion(versions: number[], fields: INodeProperties[]): INodeProperties[] {
 	return fields.map((field) => ({
 		...field,
-		displayOptions: { show: { '@version': [version] } },
+		displayOptions: { show: { '@version': versions } },
 	}));
 }
 
-export const triggerV1 = forVersion(1, [
-	field('mailbox', 'Mailbox', { default: 'INBOX', required: true }),
-	field('events', 'Events', {
-		type: 'multiOptions',
-		default: ['newMessage'],
-		options: [
-			{ name: 'Flags Changed', value: 'flagsChanged' },
-			{ name: 'Message Expunged', value: 'expunged' },
-			{ name: 'New Message', value: 'newMessage' },
-		],
-	}),
-	field('mode', 'Mode', {
-		type: 'options',
-		default: 'auto',
-		options: [
-			{ name: 'Auto', value: 'auto' },
-			{ name: 'IDLE', value: 'idle' },
-			{ name: 'Poll', value: 'poll' },
-		],
-	}),
-	num('pollInterval', 'Poll Interval (Seconds)', 60, 5),
-	collection('triggerFilters', 'Filters', [
-		field('from', 'From Contains'),
-		field('subject', 'Subject Contains'),
-		field('to', 'To Contains'),
-	]),
-	collection('fetchOptions', 'Fetch Options', [
-		includeBody,
-		toggle('includeHeaders', 'Include Headers', 'return headers'),
-		toggle('includeAttachments', 'Include Attachments', 'return attachment binaries'),
-		num('maxAttachmentSizeMB', 'Max Attachment Size (MB)', 25, 0),
-	]),
-	{
-		...num('manualSample', 'Manual Trigger Sample Size', 5),
-		typeOptions: { minValue: 1, maxValue: 50 },
-	},
-]);
+export const triggerV1 = forVersion(
+	[1],
+	[
+		field('mailbox', 'Mailbox', { default: 'INBOX', required: true }),
+		field('events', 'Events', {
+			type: 'multiOptions',
+			default: ['newMessage'],
+			options: [
+				{ name: 'Flags Changed', value: 'flagsChanged' },
+				{ name: 'Message Expunged', value: 'expunged' },
+				{ name: 'New Message', value: 'newMessage' },
+			],
+		}),
+		field('mode', 'Mode', {
+			type: 'options',
+			default: 'auto',
+			options: [
+				{ name: 'Auto', value: 'auto' },
+				{ name: 'IDLE', value: 'idle' },
+				{ name: 'Poll', value: 'poll' },
+			],
+		}),
+		num('pollInterval', 'Poll Interval (Seconds)', 60, 5),
+		collection('triggerFilters', 'Filters', [
+			field('from', 'From Contains'),
+			field('subject', 'Subject Contains'),
+			field('to', 'To Contains'),
+		]),
+		collection('fetchOptions', 'Fetch Options', [
+			includeBody,
+			toggle('includeHeaders', 'Include Headers', 'return headers'),
+			toggle('includeAttachments', 'Include Attachments', 'return attachment binaries'),
+			num('maxAttachmentSizeMB', 'Max Attachment Size (MB)', 25, 0),
+		]),
+		{
+			...num('manualSample', 'Manual Trigger Sample Size', 5),
+			typeOptions: { minValue: 1, maxValue: 50 },
+		},
+	],
+);
 
 const anyLine = 'One value per line. Any of them is enough. Upper and lower case do not matter.';
 export const triggerV2Filters: INodeProperties = {
@@ -497,23 +532,28 @@ export const triggerV2Filters: INodeProperties = {
 	]),
 	placeholder: 'Add Filter',
 	description: 'Only start for messages that match every field you add. Others are skipped.',
-	displayOptions: { show: { '@version': [2], event: ['attachment', 'new', 'unread'] } },
+	displayOptions: { show: { '@version': [2, 3], event: ['attachment', 'new', 'unread'] } },
 };
 
-export const triggerV2Options = forVersion(2, [
-	collection('options', 'Options', [
-		toggle(
-			'includeBody',
-			'Include Body',
-			'return text, HTML, recipients and date of each new message',
-		),
-		includeHeaders,
-		...headerInfo,
-		textLinks,
-		toggle(
-			'separateExecutions',
-			'One Execution per Item',
-			'start a separate execution for every message or change instead of one for all. Executions can run in parallel.',
-		),
-	]),
-]);
+export const triggerV2Options = forVersion(
+	[2, 3],
+	[
+		collection('options', 'Options', [
+			toggle(
+				'includeBody',
+				'Include Body',
+				'return text, HTML, recipients and date of each new message',
+			),
+			includeHeaders,
+			...headerInfo,
+			embedImages,
+			{ ...ignoreEmbedded, displayOptions: { show: { '/event': ['attachment'] } } },
+			textLinks,
+			toggle(
+				'separateExecutions',
+				'One Execution per Item',
+				'start a separate execution for every message or change instead of one for all. Executions can run in parallel.',
+			),
+		]),
+	],
+);

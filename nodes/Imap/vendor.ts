@@ -2,9 +2,11 @@
 // so the published package has no dependencies. n8n updates packages without a restart, and
 // Node would otherwise keep looking for libraries in folders that the update has moved.
 import ICAL from 'ical.js';
+import libmime from 'libmime';
 import MailComposer from 'nodemailer/lib/mail-composer';
 
 export { htmlToText } from 'html-to-text';
+export { Parser, Tokenizer } from 'htmlparser2';
 export { ImapFlow } from 'imapflow';
-export { simpleParser } from 'mailparser';
-export { ICAL, MailComposer };
+export { MailParser, simpleParser } from 'mailparser';
+export { ICAL, libmime, MailComposer };

@@ -54,6 +54,24 @@ it.each([new ImapGoogleOAuth2Api(), new ImapMicrosoftOAuth2Api()])(
 		expect(defaults.scope).toMatch(/mail.google|IMAP/);
 	},
 );
+it('lets an organization use its own Microsoft tenant', () => {
+	const fields = new ImapMicrosoftOAuth2Api().properties;
+	const value = (name: string) => String(fields.find((x) => x.name === name)?.default);
+	expect(value('tenant')).toBe('common');
+	for (const [name, endpoint] of [
+		['authUrl', 'authorize'],
+		['accessTokenUrl', 'token'],
+	]) {
+		const [, before, code, after] = /^=(.*)\{\{(.*)\}\}(.*)$/.exec(value(name))!;
+		const url = (tenant?: string) =>
+			before + new Function('$self', 'return ' + code)({ tenant }) + after;
+		for (const tenant of ['common', '', undefined])
+			expect(url(tenant)).toBe(`https://login.microsoftonline.com/common/oauth2/v2.0/${endpoint}`);
+		expect(url('example.org')).toBe(
+			`https://login.microsoftonline.com/example.org/oauth2/v2.0/${endpoint}`,
+		);
+	}
+});
 it('lists only permitted mailboxes and returns capabilities', async () => {
 	const client = {
 		list: async () => [{ path: 'INBOX', flags: new Set(['visible']) }, { path: 'Other' }],
@@ -127,6 +145,15 @@ it('lists parts without downloading and streams only matched parts', async () =>
 		data: Buffer.from('%PDF'),
 	});
 	expect(match.json.attachments).toMatchObject([{ part: '2', binaryKey: 'attachment_0' }]);
+	for (const [part, count] of [
+		['2', 1],
+		['3', 0],
+	]) {
+		const [row] = await invoke('download', 'downloadAttachments', c, {
+			attachmentFilter: { part },
+		});
+		expect(row.json.attachmentCount).toBe(count);
+	}
 });
 it('preserves EML and v1 binary output and enforces size before downloading', async () => {
 	const c = files();
@@ -144,7 +171,7 @@ it('preserves EML and v1 binary output and enforces size before downloading', as
 		).rejects.toThrow('size limit');
 	}
 	await expect(invoke('download', 'downloadEml', { fetchOne: async () => false })).rejects.toThrow(
-		'not found',
+		'No message with UID 7 in "INBOX"',
 	);
 });
 it('builds a draft in the special folder and appends binary messages', async () => {
@@ -159,13 +186,20 @@ it('builds a draft in the special folder and appends binary messages', async () 
 		targetFolder: '',
 	});
 	expect(draft.json).toMatchObject({ mailbox: 'Drafts', draft: true, uid: 42 });
-	expect(c.append).toHaveBeenCalledWith('Drafts', expect.any(Buffer), ['\\Draft']);
+	// A draft must not appear as a new message.
+	expect(c.append).toHaveBeenCalledWith('Drafts', expect.any(Buffer), ['\\Draft', '\\Seen']);
 	await invoke('email', 'append', c, { appendSource: 'binary' });
 	expect(c.append).toHaveBeenCalledWith('INBOX', raw, []);
 	await expect(invoke('email', 'append', c)).rejects.toThrow('Empty');
 	await expect(
 		invoke('email', 'append', { append: async () => false }, { rawMessage: 'test' }),
 	).rejects.toThrow('not confirmed');
+	const append = async () => {
+		throw Object.assign(new Error('Command failed'), { serverResponseCode: 'TRYCREATE' });
+	};
+	await expect(invoke('email', 'append', { append }, { rawMessage: 'test' })).rejects.toThrow(
+		'Folder not found: "INBOX"',
+	);
 });
 function writer() {
 	return {
