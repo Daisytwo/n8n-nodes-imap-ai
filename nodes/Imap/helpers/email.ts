@@ -1,0 +1,200 @@
+import type { ImapFlow } from 'imapflow';
+import type { IDataObject, IExecuteFunctions } from 'n8n-workflow';
+import { missingMessage } from './errors';
+import { folderPath, integer, select, uids } from './policy';
+import { nodeVersion } from './version';
+
+/**
+ * What names exactly one email. The same UID exists in every folder, and some servers even give
+ * several folders the same UIDVALIDITY, so these three always belong together.
+ */
+export type EmailRef = {
+	mailbox: string;
+	uid: number;
+	uidValidity: string;
+	/** If known, it is compared with the server. It also tells folders and accounts apart. */
+	messageId?: string;
+};
+
+/** The email of a reading operation. Older versions check their UID only after opening the folder. */
+export type Email = Omit<EmailRef, 'uid'> & { uid: () => number };
+
+export const bulkOps = ['bulkMove', 'bulkMarkRead'];
+/** Operations that change given emails. */
+export const changeOps = [
+	'move',
+	'copy',
+	'archive',
+	'trash',
+	'restore',
+	'delete',
+	'markRead',
+	'markUnread',
+	'flag',
+	'unflag',
+	...bulkOps,
+];
+/** Operations on one given email, from reading to deleting it. */
+export const emailOps = [
+	'get',
+	'getThread',
+	'replyDraft',
+	...changeOps.filter((op) => !bulkOps.includes(op)),
+	'downloadAttachments',
+	'downloadEml',
+	'listAttachments',
+	'prepareSync',
+	'extractInvitation',
+	'extractIcs',
+	'meetingDetails',
+	'detectUpdate',
+	'detectCancellation',
+];
+
+/** An email that is not named completely or not without contradiction. */
+export class EmailRefError extends Error {
+	constructor(
+		message: string,
+		readonly description: string,
+	) {
+		super(message);
+	}
+}
+
+const labels = { mailbox: 'Mailbox', uid: 'UID', uidValidity: 'UIDVALIDITY' };
+type Field = keyof typeof labels;
+type Values = Partial<Record<Field, unknown>>;
+const blank = (value: unknown) =>
+	value === undefined || value === null || String(value).trim() === '';
+const missing = (values: Values, needed = Object.keys(labels) as Field[]) =>
+	needed.filter((name) => blank(values[name]));
+
+function complete(values: Values, uid: unknown, messageId?: unknown): EmailRef {
+	const uidValidity = blank(values.uidValidity) ? '' : String(values.uidValidity).trim();
+	if (uidValidity && !/^\d{1,20}$/.test(uidValidity))
+		throw new Error('UIDVALIDITY must be a number');
+	return {
+		mailbox: folderPath(String(values.mailbox)),
+		uid: integer(uid, 'UID'),
+		uidValidity,
+		...(typeof messageId === 'string' && messageId.trim() ? { messageId } : {}),
+	};
+}
+
+/** Whether this version of the node only acts on emails that are named completely. */
+export const namesEmails = (ctx: Pick<IExecuteFunctions, 'getNode'>) => nodeVersion(ctx) >= 4;
+
+/** An AI agent has no previous step, so the tools of a node never offer this choice. */
+export function usesPreviousStep(ctx: IExecuteFunctions) {
+	const tool = String(ctx.getNode().type ?? '').endsWith('Tool');
+	return ctx.getNodeParameter('emailSource', 0, tool ? 'manual' : 'previous') === 'previous';
+}
+
+/** The email of an input item, all of it from this item. */
+function fromPreviousStep(item: IDataObject, unchanged: string): EmailRef {
+	const gaps = missing(item);
+	if (gaps.length)
+		throw new EmailRefError(
+			`The input item does not name an email completely. Missing: ${gaps.join(', ')}.${unchanged}`,
+			'Connect this node to the IMAP node that found the email. If another node in between drops these fields, select "Enter Manually" and take all of them from that IMAP node with expressions.',
+		);
+	return complete(item, item.uid, item.messageId);
+}
+
+/** Emails that were entered by hand, by expressions or by an AI agent. */
+function fromFields(
+	ctx: IExecuteFunctions,
+	i: number,
+	op: string,
+	max: number,
+	unchanged: string,
+): EmailRef[] {
+	const param = (name: string) => ctx.getNodeParameter(name, i, '');
+	const bulk = bulkOps.includes(op);
+	const values = {
+		mailbox: param('mailbox'),
+		uid: param(bulk ? 'uids' : 'uid'),
+		uidValidity: param('uidValidity'),
+	};
+	// Reading a wrong email does no harm to the mailbox, so UIDVALIDITY stays optional there.
+	const gaps = missing(values, unchanged ? undefined : ['mailbox', 'uid']);
+	if (gaps.length)
+		throw new EmailRefError(
+			`Missing: ${gaps.map((name) => labels[name]).join(', ')}.${unchanged}`,
+			'Mailbox, UID and UIDVALIDITY only name an email together. Search and the trigger return all of them.',
+		);
+	const list = bulk ? uids(String(values.uid), max) : [integer(values.uid, 'UID')];
+	const messageId = bulk ? undefined : param('messageId');
+	const refs = list.map((uid) => complete(values, uid, messageId));
+
+	// Folders can share UID and UIDVALIDITY. Taking both from the input but not its folder would
+	// then hit another email without any error from the server.
+	const item = ctx.getInputData()[i]?.json ?? {};
+	const [{ mailbox, uidValidity }] = refs;
+	if (
+		!missing(item).length &&
+		list.some((uid) => String(uid) === String(item.uid)) &&
+		uidValidity === String(item.uidValidity) &&
+		folderPath(String(item.mailbox)) !== mailbox
+	)
+		throw new EmailRefError(
+			`UID and UIDVALIDITY belong to the input email in "${String(item.mailbox)}", but the mailbox is "${mailbox}".${unchanged}`,
+			'Another email can have the same numbers in another folder. Take the mailbox from the same email, or select "Use Email from Previous Step".',
+		);
+	return refs;
+}
+
+/** The emails that an input item stands for. Only bulk operations with UIDs by hand have several. */
+export function chosenEmails(
+	ctx: IExecuteFunctions,
+	i: number,
+	op: string,
+	max = Infinity,
+): EmailRef[] {
+	const options = ctx.getNodeParameter('options', i, {}) as { markAsRead?: boolean };
+	const changes =
+		[...changeOps, 'replyDraft'].includes(op) || (op === 'get' && !!options.markAsRead);
+	const unchanged = changes ? ' Nothing was changed.' : '';
+	return usesPreviousStep(ctx)
+		? [fromPreviousStep(ctx.getInputData()[i]?.json ?? {}, unchanged)]
+		: fromFields(ctx, i, op, max, unchanged);
+}
+
+const byUid = { uid: true };
+/** Servers and parsers treat brackets and line breaks around a Message-ID differently. */
+const plainId = (id = '') => id.replace(/[\s<>]/g, '');
+
+/** Stop if the UID belongs to another email than the chosen one. */
+export async function confirmMessageId(
+	client: ImapFlow,
+	{ mailbox, uid, messageId }: EmailRef,
+	actual?: string,
+) {
+	const wanted = plainId(messageId);
+	if (!wanted || plainId(actual) === wanted) return;
+	// The envelope only holds one Message-ID and leaves out what the server cannot read.
+	const message = await client.fetchOne(String(uid), { uid: true, headers: ['Message-ID'] }, byUid);
+	const lines = String((message && message.headers) || '')
+		.replace(/\r?\n[ \t]+/g, ' ')
+		.split(/\r?\n/);
+	if (lines.some((line) => plainId(line.replace(/^message-id:/i, '')) === wanted)) return;
+	throw new EmailRefError(
+		`UID ${uid} in "${mailbox}" is another email than the chosen one.`,
+		'The Message-ID differs. Check that mailbox and account are those of the node that found the email, then search again.',
+	);
+}
+
+/** Check that these emails of one folder still exist and are the chosen ones. Adds their Message-IDs. */
+export async function confirmEmails(client: ImapFlow, refs: EmailRef[]) {
+	const [{ mailbox, uidValidity }] = refs;
+	await select(client, mailbox, uidValidity);
+	const found = new Map<number, string | undefined>();
+	const list = refs.map(({ uid }) => uid);
+	for await (const m of client.fetch(list, { uid: true, envelope: true }, byUid))
+		found.set(m.uid, m.envelope?.messageId);
+	for (const ref of refs) {
+		if (!found.has(ref.uid)) throw missingMessage(ref.uid, mailbox);
+		await confirmMessageId(client, ref, found.get(ref.uid));
+	}
+	return refs.map((ref) => ({ messageId: found.get(ref.uid), ...ref }));
+}

@@ -1,6 +1,7 @@
 import type { IExecuteFunctions, IDataObject, INodeExecutionData } from 'n8n-workflow';
 import type { ImapFlow, FetchMessageObject, SearchObject } from 'imapflow';
 import { simpleParser } from '../../vendor';
+import { confirmMessageId, namesEmails, type Email, type EmailRef } from '../../helpers/email';
 import { missingMessage } from '../../helpers/errors';
 import { buildSearchQuery, type Filters } from '../../helpers/search';
 import { Budget, parts, matching } from '../../helpers/parts';
@@ -44,6 +45,21 @@ export interface ReadOptions extends HeaderOptions {
 	otherFolders?: string;
 	embedImages?: boolean;
 	includeSent?: boolean;
+}
+/** What the Output field of version 4 returns, in terms of the options of older versions. */
+const outputs: Record<string, Pick<ReadOptions, 'format' | 'includeBody'>> = {
+	preview: { format: 'compact' },
+	details: { format: 'metadata' },
+	text: { format: 'standard', includeBody: true },
+	full: { format: 'full' },
+	raw: { format: 'raw' },
+};
+function readOptions(ctx: IExecuteFunctions, i: number, op: string): ReadOptions {
+	const options = ctx.getNodeParameter('options', i, {}) as ReadOptions;
+	if (nodeVersion(ctx) < 4 || op === 'count') return options;
+	const chosen = String(ctx.getNodeParameter('output', i, op === 'get' ? 'text' : 'preview'));
+	if (!Object.keys(outputs).includes(chosen)) throw new Error(`Unknown output "${chosen}"`);
+	return { ...options, ...outputs[chosen] };
 }
 type Hit = { uid: number; mailbox: string; uidValidity: string; arrival: number };
 export function cleanText(text: string, o: ReadOptions) {
@@ -126,7 +142,8 @@ export async function collect(
 	return { hits: multi ? hits.slice(offset, offset + limit) : hits, count };
 }
 /** Find a message and all others that refer to the same Message-IDs, with one query per folder. */
-async function thread(client: ImapFlow, mailbox: string, uid: number) {
+async function thread(client: ImapFlow, email: EmailRef) {
+	const { mailbox, uid } = email;
 	const seed = await client.fetchOne(
 		String(uid),
 		{ headers: ['Message-ID', 'In-Reply-To', 'References'] },
@@ -135,6 +152,7 @@ async function thread(client: ImapFlow, mailbox: string, uid: number) {
 	if (!seed) throw missingMessage(uid, mailbox);
 	if (!seed.headers) throw new Error('Cannot read thread headers');
 	const m = await simpleParser(seed.headers);
+	await confirmMessageId(client, email, m.messageId);
 	const ids = [
 		...new Set(
 			[m.messageId, m.inReplyTo, ...[m.references || []].flat()].filter((v): v is string => !!v),
@@ -225,6 +243,7 @@ async function render(
 			uid: h.uid,
 			mailbox: h.mailbox,
 			uidValidity: h.uidValidity,
+			...(namesEmails(ctx) ? { messageId: env?.messageId } : {}),
 			from: env?.from?.[0]?.address,
 			subject: json.subject,
 			date: json.date,
@@ -239,26 +258,26 @@ async function render(
 export async function read(
 	ctx: IExecuteFunctions,
 	client: ImapFlow,
-	mailbox: string,
+	email: Email,
 	op: string,
 	i: number,
 	p: Policy,
 	budget: Budget,
 ): Promise<INodeExecutionData[]> {
+	const { mailbox, uidValidity: validity } = email;
 	const current = nodeVersion(ctx) >= 3;
-	const o = ctx.getNodeParameter('options', i, {}) as ReadOptions;
+	const o = readOptions(ctx, i, op);
 	const f: Filters = {
 		ignoreEmbedded: current,
 		...(ctx.getNodeParameter('searchFilters', i, {}) as Filters),
 	};
 	const limit = op === 'getLatest' ? 1 : Math.min(p.maxResults, integer(o.limit ?? 50, 'Limit'));
-	const validity = String(ctx.getNodeParameter('uidValidity', i, ''));
 	let hits: Hit[];
 	if (op === 'get') {
 		const box = await select(client, mailbox, validity);
 		hits = [
 			{
-				uid: integer(ctx.getNodeParameter('uid', i), 'UID'),
+				uid: email.uid(),
 				uidValidity: String(box.uidValidity),
 				mailbox,
 				arrival: 0,
@@ -276,7 +295,7 @@ export async function read(
 			client,
 			folders,
 			op === 'getThread'
-				? await thread(client, mailbox, integer(ctx.getNodeParameter('uid', i), 'UID'))
+				? await thread(client, { ...email, uid: email.uid() })
 				: buildSearchQuery(f),
 			f,
 			op === 'getLatest' ? { ...o, newestFirst: true, offset: 0 } : o,
@@ -341,6 +360,8 @@ export async function read(
 					// It was moved or deleted after the search.
 					continue;
 				}
+				if (op === 'get')
+					await confirmMessageId(client, { ...email, uid: hit.uid }, msg.envelope?.messageId);
 				const item = await render(ctx, msg, hit, o, f, body, texts?.get(hit.uid));
 				if (op === 'get' && o.markAsRead) {
 					item.json.flags = (await setFlags(client, [hit.uid], '\\Seen', true)).get(hit.uid)!;

@@ -1,10 +1,11 @@
 import type { ImapFlow, MessageAddressObject } from 'imapflow';
 import type { IExecuteFunctions } from 'n8n-workflow';
 import { MailComposer, simpleParser } from '../../vendor';
+import { confirmMessageId, type Email } from '../../helpers/email';
 import { missingMessage } from '../../helpers/errors';
 import { htmlText } from '../../helpers/htmlText';
 import { DownloadLimitError, type Budget } from '../../helpers/parts';
-import { integer, select, type Policy } from '../../helpers/policy';
+import { select, type Policy } from '../../helpers/policy';
 import { previews } from '../../helpers/preview';
 
 type DraftOptions = {
@@ -15,7 +16,7 @@ type DraftOptions = {
 	attachments?: string;
 };
 type Address = { name: string; address: string };
-export type DraftSource = { mailbox: string; budget: Budget; user?: string };
+export type DraftSource = Email & { budget: Budget; user?: string };
 
 function addresses(list?: MessageAddressObject[]): Address[] {
 	return (list ?? []).flatMap(({ name, address }) =>
@@ -49,11 +50,12 @@ async function reply(
 	ctx: IExecuteFunctions,
 	client: ImapFlow,
 	i: number,
-	{ mailbox, budget, user = '' }: DraftSource,
+	{ budget, user = '', ...email }: DraftSource,
 	from: string,
 ) {
-	const uid = integer(ctx.getNodeParameter('uid', i), 'UID');
-	const box = await select(client, mailbox, String(ctx.getNodeParameter('uidValidity', i, '')));
+	const { mailbox } = email;
+	const uid = email.uid();
+	const box = await select(client, mailbox, email.uidValidity);
 	const message = await client.fetchOne(
 		String(uid),
 		{ uid: true, envelope: true, bodyStructure: true, headers: ['References'] },
@@ -61,6 +63,7 @@ async function reply(
 	);
 	if (!message || !message.envelope) throw missingMessage(uid, mailbox);
 	const { envelope } = message;
+	await confirmMessageId(client, { ...email, uid }, envelope.messageId);
 
 	const sender = addresses(envelope.from);
 	const own = new Set(

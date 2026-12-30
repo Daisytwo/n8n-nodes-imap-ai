@@ -21,7 +21,7 @@ const pack = JSON.parse(
 	execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { encoding: 'utf8' }),
 )[0];
 assert.equal(pack.filename, packageName + '-' + pkg.version + '.tgz');
-const types = new Set();
+const types = new Map();
 const files = pack.files.map((f) => f.path);
 for (const file of [...pkg.n8n.nodes, ...pkg.n8n.credentials, 'dist/nodes/Imap/imap.svg']) {
 	assert.ok(files.includes(file), 'Missing file ' + file);
@@ -34,8 +34,9 @@ for (const file of [...pkg.n8n.nodes, ...pkg.n8n.credentials, 'dist/nodes/Imap/i
 			const metadata = require('../' + file.replace(/\.js$/, '.json'));
 			const typeName = packageName + '.' + instance.description.name;
 			assert.equal(metadata.node, typeName);
-			types.add(typeName);
-			if (instance.description.usableAsTool) types.add(typeName + 'Tool');
+			const { defaultVersion, usableAsTool } = instance.description;
+			types.set(typeName, defaultVersion);
+			if (usableAsTool) types.set(typeName + 'Tool', defaultVersion);
 		}
 	}
 }
@@ -49,7 +50,7 @@ for (const example of readdirSync('examples').filter((x) => x.endsWith('.json'))
 		assert.ok(!n.credentials, 'Do not package credentials');
 		if (/^n8n-nodes-imap-/.test(n.type)) {
 			assert.ok(types.has(n.type), example + ' has an unknown IMAP type ' + n.type);
-			assert.equal(n.typeVersion, 3);
+			assert.equal(n.typeVersion, types.get(n.type), example + ' uses an older node version');
 			imapCount++;
 		}
 	}

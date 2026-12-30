@@ -1,5 +1,6 @@
 import type { ImapFlow } from 'imapflow';
 import type { IDataObject, IExecuteFunctions } from 'n8n-workflow';
+import { namesEmails } from '../../helpers/email';
 import { missingFolder, onFolder } from '../../helpers/errors';
 import { checkFolder, integer, jsonSafe, select, uids, type Policy } from '../../helpers/policy';
 import { resolveSequence, sequenceOps } from '../../helpers/uidSequence';
@@ -87,6 +88,54 @@ export async function remove(client: ImapFlow, list: number[]) {
 	if ((await existing(client, list)).size)
 		throw new Error('Some UIDs remain after deletion. Check the mailbox.');
 }
+/** Operations with an explicit target folder. Special folders are never created. */
+export const mayCreate = (op: string) => ['move', 'bulkMove', 'copy'].includes(op);
+/** The folder that an operation moves or copies to. */
+export async function destination(
+	client: ImapFlow,
+	p: Policy,
+	op: string,
+	mailbox: string,
+	chosen: string,
+) {
+	const special = op === 'archive' ? '\\Archive' : op === 'trash' ? '\\Trash' : '';
+	const manual = chosen || (op === 'restore' ? 'INBOX' : '');
+	const target = special ? await resolveTarget(client, p, manual, special) : checkFolder(p, manual);
+	if (mailbox === target) throw new Error('Select a different target folder');
+	if (p.profile === 'assistant' && (await isTrash(client, target)))
+		throw new Error('Transfers to Trash require Full Access');
+	return target;
+}
+/** Move or copy messages of the open folder and check the result. */
+export async function transfer(
+	client: ImapFlow,
+	p: Policy,
+	list: number[],
+	target: string,
+	{ copy, create }: { copy: boolean; create: boolean },
+) {
+	const fallback = !copy && !client.capabilities.has('MOVE');
+	if (fallback && !client.capabilities.has('UIDPLUS'))
+		throw new Error('Safe move requires MOVE or UIDPLUS');
+	// Create the folder last, so a wrong UID or an unsupported server leaves no empty one behind.
+	const folderCreated = create ? await ensureFolder(client, p, target) : undefined;
+	const result =
+		copy || fallback
+			? await client.messageCopy(list, target, byUid)
+			: await client.messageMove(list, target, byUid);
+	if (!result) {
+		if (!(await folderExists(client, target))) throw missingFolder(target);
+		throw new Error('Server did not confirm the requested transfer');
+	}
+	const mapped = list.every((x) => result.uidMap?.has(x));
+	if (fallback) {
+		if (!mapped)
+			throw new Error('Copy not verified. Source kept. Check destination before retrying.');
+		await remove(client, list);
+	} else if (!copy && (await existing(client, list)).size)
+		throw new Error('Move incomplete. Check both folders before retrying.');
+	return { folderCreated, result, mapped };
+}
 export async function write(
 	ctx: IExecuteFunctions,
 	client: ImapFlow,
@@ -120,7 +169,16 @@ export async function write(
 		const flags = draft ? ['\\Draft', '\\Seen'] : [];
 		const result = await onFolder(dest, () => client.append(dest, raw, flags));
 		if (!result) throw new Error('APPEND not confirmed');
-		return jsonSafe({ appended: true, mailbox: dest, draft, result, uid: result.uid, ...details });
+		return jsonSafe({
+			appended: true,
+			mailbox: dest,
+			draft,
+			result,
+			uid: result.uid,
+			// Together, these name the new message for the next step.
+			...(namesEmails(ctx) ? { uidValidity: result.uidValidity } : {}),
+			...details,
+		});
 	}
 	await select(client, mailbox, param('uidValidity'));
 	const legacy =
@@ -156,36 +214,12 @@ export async function write(
 	}
 	if (!['move', 'bulkMove', 'copy', 'archive', 'trash', 'restore'].includes(op))
 		throw new Error('Unknown write operation');
-	const special = op === 'archive' ? '\\Archive' : op === 'trash' ? '\\Trash' : '';
-	const manual = param('targetFolder') || (op === 'restore' ? 'INBOX' : '');
-	const target = special ? await resolveTarget(client, p, manual, special) : checkFolder(p, manual);
-	if (mailbox === target) throw new Error('Select a different target folder');
-	if (p.profile === 'assistant' && (await isTrash(client, target)))
-		throw new Error('Transfers to Trash require Full Access');
+	const target = await destination(client, p, op, mailbox, param('targetFolder'));
 	const copy = op === 'copy';
-	const fallback = !copy && !client.capabilities.has('MOVE');
-	if (fallback && !client.capabilities.has('UIDPLUS'))
-		throw new Error('Safe move requires MOVE or UIDPLUS');
-	// Create the folder last, so a wrong UID or an unsupported server leaves no empty one behind.
-	const create =
-		['move', 'bulkMove', 'copy'].includes(op) &&
-		ctx.getNodeParameter('createFolder', i, false) === true;
-	const folderCreated = create ? await ensureFolder(client, p, target) : undefined;
-	const result =
-		copy || fallback
-			? await client.messageCopy(list, target, byUid)
-			: await client.messageMove(list, target, byUid);
-	if (!result) {
-		if (!(await folderExists(client, target))) throw missingFolder(target);
-		throw new Error('Server did not confirm the requested transfer');
-	}
-	const mapped = list.every((x) => result.uidMap?.has(x));
-	if (fallback) {
-		if (!mapped)
-			throw new Error('Copy not verified. Source kept. Check destination before retrying.');
-		await remove(client, list);
-	} else if (!copy && (await existing(client, list)).size)
-		throw new Error('Move incomplete. Check both folders before retrying.');
+	const { folderCreated, result, mapped } = await transfer(client, p, list, target, {
+		copy,
+		create: mayCreate(op) && ctx.getNodeParameter('createFolder', i, false) === true,
+	});
 	const verified = copy ? mapped : true;
 	return jsonSafe({
 		...identity,

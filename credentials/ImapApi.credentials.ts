@@ -1,4 +1,4 @@
-import { access } from './shared';
+import { withAccess } from './shared';
 import type { ICredentialType, INodeProperties } from 'n8n-workflow';
 export class ImapApi implements ICredentialType {
 	name = 'imapApi';
@@ -13,8 +13,7 @@ export class ImapApi implements ICredentialType {
 
 	icon = 'file:../nodes/Imap/imap.svg' as const;
 
-	properties: INodeProperties[] = [
-		...access,
+	properties: INodeProperties[] = withAccess([
 		{
 			displayName: 'Authentication',
 			name: 'authentication',
@@ -160,5 +159,5 @@ export class ImapApi implements ICredentialType {
 				},
 			],
 		},
-	];
+	]);
 }

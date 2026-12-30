@@ -22,14 +22,17 @@ function load(description: typeof action, input: INodeParameters, typeVersion = 
 	);
 }
 
-it('keeps the published credential, tool and node identities and offers version 3 for new nodes', () => {
+it('keeps the published credential, tool and node identities and the versions for new nodes', () => {
 	expect(new ImapApi().name).toBe('imapApi');
 	expect(action.name).toBe('imap');
 	expect(action.usableAsTool).toBe(true);
 	expect(trigger.name).toBe('imapTrigger');
-	for (const node of [action, trigger]) {
-		expect(node.version).toEqual([1, 2, 3]);
-		expect(node.defaultVersion).toBe(3);
+	for (const [node, versions] of [
+		[action, [1, 2, 3, 4]],
+		[trigger, [1, 2, 3]],
+	] as const) {
+		expect(node.version).toEqual(versions);
+		expect(node.defaultVersion).toBe(versions.at(-1));
 		expect(load(node, {})).toMatchObject({ account: 'imapApi' });
 	}
 });
@@ -83,7 +86,7 @@ it('offers the same operations and settings in version 3 as in version 2', () =>
 	const { properties } = action;
 	for (const field of [...properties, ...trigger.properties]) {
 		const versions = field.displayOptions?.show?.['@version'];
-		if (versions) expect([[1], [2, 3]]).toContainEqual(versions);
+		if (versions) expect([[1], [2, 3], [1, 2, 3], [4]]).toContainEqual(versions);
 	}
 	// A setting that equals the default of its field still has to be saved.
 	for (const [operation, name, value] of [

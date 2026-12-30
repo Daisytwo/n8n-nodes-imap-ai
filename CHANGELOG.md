@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.5.0
+
+New nodes use node version 4, new triggers still version 3. Saved nodes of versions 1 to 3 keep their fields and their output. The [README](README.md#node-versions) compares the versions.
+
+### New in node version 4
+
+- **With the new default, a change can no longer hit an email in another folder.** Mailbox, UID and UIDVALIDITY now belong together, because the same UID exists in every folder and some servers give several folders the same UIDVALIDITY. Before, Move and other operations changed another email without an error if only the UID was taken from a search and the mailbox stayed on INBOX.
+- **Use Email from Previous Step** is the default of all operations on given emails: Move, Copy, Archive, Restore, Move to Trash, Delete Permanently, all flags, reply drafts and both bulk operations, and also reading, downloads and invitations. If a detail is missing in any input item, the node stops before the first change.
+- **Enter Manually** is still possible, also with expressions. No field has a default anymore, and changes require all three. The node also stops if UID and UIDVALIDITY belong to the input item but the mailbox does not. If the input does not name this email, only the optional field **Message ID** reveals a wrong folder with the same numbers.
+- A Message-ID in the input is compared with the email on the server, which also reveals a wrong account. All reading operations now return it, even in the short preview.
+- **Bulk Move** and **Bulk Mark Read** take all emails of the input, also from several folders, and check all folders before the first change.
+- The output of a change names the email where it is now, so that the next step continues with the same one.
+- **Output** replaces Output Format, Include Body and Include Attachments. Search and Get Latest return a short preview by default.
+- As a tool of an AI agent, the node has no previous step. The model has to name all three details for a change, and can add the Message-ID.
+
+### Changed in all node versions
+
+- Clearer names and explanations, for example **Only Unread** instead of Only Unseen, **Short Preview (AI Compact)** and **New Email with Attachments**. Values in saved workflows stay the same.
+- The folders for archive, trash and drafts start with **Automatic** instead of an empty field marked in red.
+- Options that have no effect with the selected output are no longer offered. Removing them from saved nodes does not change the output.
+- The forms can be translated. There is no translation yet.
+
+### Examples
+
+- New quick start in English and German that works with any inbox containing at least one email.
+- **Find unread invoices** now downloads the PDF files of the emails it finds. The tools of the mail assistant no longer assume the inbox for changes.
+
 ## 1.4.1 — 2026-12-30
 
 - **New Unread Email no longer reports a message that was already read** if the server repeatedly fails to deliver its sender and subject. The trigger now asks for the read status alone. An unread message arrives with its `flags` and `skipReason: "unreadable"`. If the status stays unknown as well, the message only appears in the log.

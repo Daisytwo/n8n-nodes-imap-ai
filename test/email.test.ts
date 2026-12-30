@@ -1,0 +1,624 @@
+import { Readable } from 'node:stream';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NodeHelpers, type IDataObject, type INodeParameters } from 'n8n-workflow';
+import { Imap } from '../nodes/Imap/Imap.node';
+import { bulkOps, changeOps, emailOps } from '../nodes/Imap/helpers/email';
+
+type Mail = { id: string; flags: string[]; header?: string };
+type Folder = { validity: number; next: number; mails: Map<number, Mail> };
+/** A mail server that only knows what the commands below tell it. */
+const server = vi.hoisted(() => ({
+	folders: {} as Record<string, any>,
+	logins: 0,
+	commands: [] as string[],
+	/** Commands on this folder fail as if the server refused them. */
+	refuses: '',
+	/** Without UIDPLUS, nobody learns the new UID of a moved message. */
+	silent: false,
+}));
+vi.mock('imapflow', async () => {
+	const { EventEmitter } = await import('node:events');
+	return {
+		ImapFlow: class extends EventEmitter {
+			usable = true;
+			mailbox: false | { path: string; uidValidity: bigint; flags: Set<string> } = false;
+			capabilities = new Set(['MOVE', 'UIDPLUS']);
+			async connect() {
+				server.logins++;
+			}
+			get folder(): Folder {
+				return server.folders[this.mailbox ? this.mailbox.path : ''];
+			}
+			async list() {
+				return Object.keys(server.folders).map((path) => ({
+					path,
+					specialUse: { Archive: '\\Archive', Trash: '\\Trash', Drafts: '\\Drafts' }[path],
+					flags: new Set(),
+				}));
+			}
+			async mailboxOpen(path: string) {
+				const folder = server.folders[path];
+				if (!folder) throw Object.assign(new Error('Command failed'), { mailboxMissing: true });
+				const flags = new Set(['\\Seen', path]);
+				return (this.mailbox = { path, uidValidity: BigInt(folder.validity), flags });
+			}
+			async search({ uid }: any) {
+				const all = [...this.folder.mails.keys()];
+				return uid ? all.filter((x) => String(uid).split(',').includes(String(x))) : all;
+			}
+			async *fetch(uids: number[]) {
+				for (const uid of uids) if (this.folder.mails.has(uid)) yield this.describe(uid);
+			}
+			async fetchOne(uid: string) {
+				return this.folder.mails.has(Number(uid)) && this.describe(Number(uid));
+			}
+			describe(uid: number) {
+				const { id, flags, header } = this.folder.mails.get(uid)!;
+				const headers = header ?? `Message-ID: <${id}>\r\n\r\n`;
+				return {
+					uid,
+					flags: new Set(flags),
+					size: 100,
+					envelope: {
+						subject: id,
+						messageId: header ? '<first@example.org>' : `<${id}>`,
+						from: [{ address: 'max@example.org' }],
+					},
+					bodyStructure: {
+						type: 'multipart/mixed',
+						childNodes: [
+							{ type: 'text/plain', part: '1' },
+							{ type: 'text/calendar', part: '2' },
+						],
+					},
+					headers: Buffer.from(headers),
+					source: Buffer.from(`Subject: ${id}\r\nMessage-ID: <${id}>\r\n\r\nText ${id}`),
+					bodyParts: new Map([['1', Buffer.from('Text ' + id)]]),
+				};
+			}
+			async download() {
+				const lines = ['BEGIN:VCALENDAR', 'METHOD:REQUEST', 'BEGIN:VEVENT', 'UID:meeting'];
+				lines.push('DTSTART:20270112T140000Z', 'END:VEVENT', 'END:VCALENDAR', '');
+				return { content: Readable.from([Buffer.from(lines.join('\r\n'))]) };
+			}
+			private write(command: string, uids: number[]) {
+				const { path } = this.mailbox as { path: string };
+				server.commands.push(`${command} ${path} ${uids.join()}`);
+				if (server.refuses === path) throw new Error('Command failed');
+			}
+			private transfer(uids: number[], target: string, keep: boolean) {
+				const from = this.folder;
+				const to = server.folders[target];
+				const uidMap = new Map(
+					uids.map((uid) => {
+						to.mails.set(to.next, { ...from.mails.get(uid) });
+						if (!keep) from.mails.delete(uid);
+						return [uid, to.next++];
+					}),
+				);
+				return server.silent ? {} : { uidMap, uidValidity: BigInt(to.validity) };
+			}
+			async messageMove(uids: number[], target: string) {
+				this.write('move', uids);
+				return this.transfer(uids, target, false);
+			}
+			async messageCopy(uids: number[], target: string) {
+				this.write('copy', uids);
+				return this.transfer(uids, target, true);
+			}
+			async messageDelete(uids: number[]) {
+				this.write('delete', uids);
+				for (const uid of uids) this.folder.mails.delete(uid);
+				return true;
+			}
+			async messageFlagsAdd(uids: number[], flags: string[]) {
+				this.write('add', uids);
+				for (const uid of uids) this.folder.mails.get(uid)!.flags.push(...flags);
+				return true;
+			}
+			async messageFlagsRemove(uids: number[], flags: string[]) {
+				this.write('remove', uids);
+				for (const uid of uids) {
+					const mail = this.folder.mails.get(uid)!;
+					mail.flags = mail.flags.filter((x) => !flags.includes(x));
+				}
+				return true;
+			}
+			async append(path: string) {
+				server.commands.push('append ' + path);
+				const folder = server.folders[path];
+				folder.mails.set(folder.next, { id: 'draft', flags: ['\\Draft'] });
+				return { uid: folder.next++, uidValidity: BigInt(folder.validity) };
+			}
+			async logout() {}
+			close() {
+				this.usable = false;
+			}
+		},
+	};
+});
+
+const node = new Imap();
+/** Run a saved node with the parameters that n8n resolves for it. */
+async function run(
+	operation: string,
+	params: INodeParameters = {},
+	inputs: IDataObject[] = [{}],
+	{ tool = false, proceed = false, version = 4, credentials = {}, resource = 'email' } = {},
+) {
+	const name = 'n8n-nodes-imap-agent.imap' + (tool ? 'Tool' : '');
+	const description = { ...node.description, name };
+	const parameters = NodeHelpers.getNodeParameters(
+		description.properties,
+		{ resource, operation, ...params },
+		true,
+		false,
+		{ typeVersion: version },
+		description,
+	)!;
+	const ctx = {
+		getNode: () => ({ name: 'Test', type: name, typeVersion: version, parameters }),
+		getCredentials: async () => ({
+			...{ user: 'u', password: 'p', host: 'h', profile: 'full' },
+			...credentials,
+		}),
+		getTimezone: () => 'Europe/Berlin',
+		getInputData: () => inputs.map((json) => ({ json })),
+		getNodeParameter: (key: string, i: number, fallback: unknown) => {
+			const value = parameters[key];
+			const field = /^=\{\{ \$json\.(\w+) \}\}$/.exec(String(value))?.[1];
+			return (field ? inputs[i][field] : value) ?? fallback;
+		},
+		continueOnFail: () => proceed,
+		helpers: { prepareBinaryData: async (data: unknown) => ({ data }) },
+	};
+	const [items] = await node.execute.call(ctx as any);
+	return items;
+}
+/** The message and the explanation of a failure. */
+const failure = async (work: Promise<unknown>) => {
+	const error: any = await work.then(
+		() => undefined,
+		(e) => e,
+	);
+	expect(error).toBeDefined();
+	return { message: error.message as string, description: String(error.description), error };
+};
+const snapshot = () =>
+	Object.fromEntries(
+		Object.entries(server.folders).map(([path, { mails }]) => [
+			path,
+			[...mails].map(([uid, { id, flags }]) => [uid, id, ...flags].join(' ')),
+		]),
+	);
+
+// Two folders in which the same numbers stand for different emails.
+const bill = { mailbox: 'Bills', uid: 1, uidValidity: '5', messageId: '<bill1>' };
+const other = { ...bill, mailbox: 'Private', messageId: '<private1>' };
+beforeEach(() => {
+	const folder = (validity: number, ...ids: string[]): Folder => ({
+		validity,
+		next: ids.length + 1,
+		mails: new Map(ids.map((id, i) => [i + 1, { id, flags: ['\\Answered'] }])),
+	});
+	server.folders = {
+		INBOX: folder(1, 'new1', 'new2'),
+		Bills: folder(5, 'bill1', 'bill2', 'bill3'),
+		Private: folder(5, 'private1', 'private2', 'private3'),
+		...{ Done: folder(9), Archive: folder(9), Trash: folder(9), Drafts: folder(9) },
+	};
+	Object.assign(server, { logins: 0, refuses: '', silent: false });
+	server.commands.length = 0;
+});
+
+const target = { targetFolder: 'Done' };
+const settings: Record<string, INodeParameters> = {
+	...{ move: target, copy: target, restore: target, bulkMove: target },
+	...{ archive: {}, trash: {}, markRead: {}, markUnread: {}, flag: {}, unflag: {} },
+	...{ bulkMarkRead: {}, delete: { confirmDelete: true }, replyDraft: { draftBody: 'Hi' } },
+	get: { options: { markAsRead: true } },
+};
+const changing = Object.keys(settings);
+const uidField = (operation: string) => (bulkOps.includes(operation) ? 'uids' : 'uid');
+const byHand = (operation: string, values: INodeParameters = {}): INodeParameters => ({
+	emailSource: 'manual',
+	mailbox: 'Bills',
+	[uidField(operation)]: '1',
+	uidValidity: '5',
+	...settings[operation],
+	...values,
+});
+
+describe('the email that a node of version 4 changes', () => {
+	it('is covered here for every operation that changes one', () => {
+		expect(changing).toEqual(expect.arrayContaining(changeOps));
+	});
+	it.each(changing)('%s only touches the email of the previous step', async (operation) => {
+		const before = snapshot();
+		const [item, ...more] = await run(operation, settings[operation], [bill]);
+		expect(more).toEqual([]);
+		expect(item.pairedItem).toEqual({ item: 0 });
+		const after = snapshot();
+		expect(after.Private).toEqual(before.Private);
+		expect(after.Bills.slice(-2)).toEqual(before.Bills.slice(-2));
+		expect(server.commands.filter((x) => !/^(?:\w+ Bills 1|append Drafts)$/.test(x))).toEqual([]);
+		expect(server.commands.length).toBeGreaterThan(0);
+	});
+	it.each(changing)('%s does the same with an email entered by hand', async (operation) => {
+		await run(operation, settings[operation], [bill]);
+		const [after, commands] = [snapshot(), [...server.commands]];
+		server.folders.Bills.mails = new Map([
+			[1, { id: 'bill1', flags: ['\\Answered'] }],
+			...[...server.folders.Bills.mails].filter(([uid]: any) => uid > 1),
+		] as any);
+		for (const path of ['Done', 'Archive', 'Trash', 'Drafts'])
+			Object.assign(server.folders[path], { next: 1, mails: new Map() });
+		server.commands.length = 0;
+		await run(operation, byHand(operation));
+		expect(snapshot()).toEqual(after);
+		expect(server.commands).toEqual(commands);
+	});
+	it.each(changing.flatMap((x) => ['mailbox', 'uid', 'uidValidity'].map((gap) => [x, gap])))(
+		'%s changes nothing if any input item lacks %s',
+		async (operation, gap) => {
+			const before = snapshot();
+			for (const blank of [undefined, null, '', ' ']) {
+				const inputs = [bill, { ...bill, uid: 2, messageId: '<bill2>' }, { ...bill, [gap]: blank }];
+				const { message, error } = await failure(run(operation, settings[operation], inputs));
+				expect(message).toBe(
+					`The input item does not name an email completely. Missing: ${gap}. Nothing was changed.`,
+				);
+				expect(error.context.itemIndex).toBe(2);
+			}
+			const label = { mailbox: 'Mailbox', uid: 'UID', uidValidity: 'UIDVALIDITY' }[gap];
+			const field = gap === 'uid' ? uidField(operation) : gap;
+			const { message } = await failure(run(operation, byHand(operation, { [field]: '' })));
+			expect(message).toBe(`Missing: ${label}. Nothing was changed.`);
+			expect(server.logins).toBe(0);
+			expect(snapshot()).toEqual(before);
+		},
+	);
+	it.each(changing)(
+		'%s notices the folder of another email although UID and UIDVALIDITY fit',
+		async (operation) => {
+			const before = snapshot();
+			const expression = (name: string) => `={{ $json.${name} }}`;
+			const params = byHand(operation, {
+				mailbox: 'Private',
+				[uidField(operation)]: expression('uid'),
+				uidValidity: expression('uidValidity'),
+			});
+			const { message } = await failure(run(operation, params, [bill]));
+			expect(message).toMatch(/belong to the input email in "Bills", but the mailbox is "Private"/);
+			// The same numbers from another email than that of the input are a deliberate choice.
+			await run(operation, byHand(operation, { mailbox: 'Private' }), [{ subject: 'x' }]);
+			expect(snapshot().Bills).toEqual(before.Bills);
+		},
+	);
+	it.each(changing)('%s stops if the UID now belongs to another email', async (operation) => {
+		const before = snapshot();
+		const attempts: Array<[object, RegExp]> = [
+			[{ messageId: '<elsewhere@example.org>' }, /is another email than the chosen one/],
+			[{ uidValidity: '6' }, /UIDVALIDITY changed/],
+			[{ uid: 9 }, /No message with UID 9 in "Bills"/],
+			[{ mailbox: 'Gone' }, /Folder not found: "Gone"/],
+			[{ uid: '1:3' }, /UID must be an integer/],
+			[{ uidValidity: 'five' }, /UIDVALIDITY must be a number/],
+		];
+		for (const [change, pattern] of attempts)
+			expect(
+				(await failure(run(operation, settings[operation], [{ ...bill, ...change }]))).message,
+			).toMatch(pattern);
+		expect(server.commands).toEqual([]);
+		expect(snapshot()).toEqual(before);
+	});
+	it.each(changing.filter((x) => !bulkOps.includes(x)))(
+		'%s notices a wrong folder by hand if the Message-ID is given',
+		async (operation) => {
+			const before = snapshot();
+			// Nothing in the input tells which email was meant.
+			const params = byHand(operation, { mailbox: 'Private', messageId: '<bill1>' });
+			const { message } = await failure(run(operation, params));
+			expect(message).toBe('UID 1 in "Private" is another email than the chosen one.');
+			expect(snapshot()).toEqual(before);
+			await run(operation, { ...params, mailbox: 'Bills' });
+			expect(server.commands.length).toBeGreaterThan(0);
+		},
+	);
+	it('accepts a Message-ID that server and parser report differently', async () => {
+		const mail = server.folders.Bills.mails.get(1);
+		mail.header = 'Message-ID: <first@example.org>\r\nmessage-id:\r\n <second@example.org>\r\n\r\n';
+		for (const messageId of ['<second@example.org>', 'first@example.org', '', undefined])
+			await run('markRead', {}, [{ ...bill, messageId }]);
+		const { message } = await failure(
+			run('markRead', {}, [{ ...bill, messageId: 'cond@example' }]),
+		);
+		expect(message).toMatch(/another email/);
+	});
+	it('keeps the limits of the credential', async () => {
+		const attempt = async (operation: string, credentials: object) =>
+			(await failure(run(operation, settings[operation], [bill], { credentials }))).message;
+		for (const operation of changing)
+			expect(await attempt(operation, { profile: 'readOnly' })).toMatch(/read-only/);
+		for (const operation of changing)
+			expect(await attempt(operation, { allowedFolders: 'INBOX\nDone' })).toMatch(/permitted/);
+		expect(await attempt('trash', { profile: 'assistant' })).toMatch(/Full Access/);
+		expect(server.commands).toEqual([]);
+	});
+});
+
+describe('the result of a change', () => {
+	it('names the email for the next step', async () => {
+		let [item] = await run('flag', { flag: '\\Flagged' }, [bill]);
+		expect(item.json).toEqual({
+			...bill,
+			flags: ['\\Answered', '\\Flagged'],
+			flag: '\\Flagged',
+			added: true,
+		});
+		const steps: Array<[string, string, number]> = [
+			['copy', 'Bills', 1],
+			['move', 'Done', 2],
+			['markRead', 'Done', 2],
+			['archive', 'Archive', 1],
+			['bulkMove', 'Done', 3],
+			['trash', 'Trash', 1],
+			['restore', 'Done', 4],
+		];
+		for (const [operation, mailbox, uid] of steps) {
+			[item] = await run(operation, settings[operation], [item.json]);
+			expect([operation, item.json.mailbox, item.json.uid]).toEqual([operation, mailbox, uid]);
+			expect(item.json.messageId).toBe('<bill1>');
+		}
+		expect(item.json).toMatchObject({ moved: true, source: { mailbox: 'Trash', uid: 1 } });
+		[item] = await run('delete', settings.delete, [item.json]);
+		expect(item.json).toEqual({
+			deleted: true,
+			status: 'removedFromMailbox',
+			messageId: '<bill1>',
+			source: { mailbox: 'Done', uid: 4, uidValidity: '9' },
+		});
+		const { message } = await failure(run('flag', {}, [item.json]));
+		expect(message).toMatch(/Missing: mailbox, uid, uidValidity/);
+	});
+	it('has the Message-ID even if nobody entered it', async () => {
+		const [copy] = await run('copy', byHand('copy'));
+		expect(copy.json).toMatchObject(bill);
+		const items = await run('bulkMove', byHand('bulkMove', { uids: '3,1' }));
+		expect(items.map(({ json }) => json.messageId)).toEqual(['<bill3>', '<bill1>']);
+	});
+	it('names a new draft', async () => {
+		for (const operation of ['replyDraft', 'saveDraft']) {
+			const [draft] = await run(operation, { draftBody: 'Hi' }, [bill]);
+			expect(draft.json).toMatchObject({ mailbox: 'Drafts', uidValidity: '9' });
+			const [item] = await run('flag', {}, [draft.json]);
+			expect(item.json).toMatchObject({ mailbox: 'Drafts', uid: draft.json.uid });
+		}
+	});
+	it('leaves out a UID that the server does not tell', async () => {
+		server.silent = true;
+		const [item] = await run('move', target, [bill]);
+		expect(item.json).toMatchObject({ mailbox: 'Done', moved: true, status: 'confirmed' });
+		expect(item.json).not.toHaveProperty('uid');
+		expect((await failure(run('flag', {}, [item.json]))).message).toMatch(/uid, uidValidity/);
+		const [copy] = await run('copy', target, [{ ...bill, uid: 2, messageId: '<bill2>' }]);
+		expect(copy.json).toMatchObject({ copied: null, status: 'unconfirmed', uid: 2 });
+	});
+});
+
+describe('bulk operations', () => {
+	const mails = [
+		{ ...other, uid: 3, messageId: '<private3>' },
+		bill,
+		{ mailbox: 'INBOX', uid: 2, uidValidity: '1' },
+		{ ...bill, uid: 3, messageId: undefined },
+		bill,
+	];
+	it('change the emails of all input items with one request per folder', async () => {
+		const items = await run('bulkMove', target, mails);
+		expect(server.logins).toBe(1);
+		expect(server.commands).toEqual(['move Private 3', 'move Bills 1,3', 'move INBOX 2']);
+		expect(items.map(({ pairedItem }) => pairedItem)).toEqual(mails.map((_, item) => ({ item })));
+		expect(items.map(({ json }: any) => [json.source.mailbox, json.source.uid, json.uid])).toEqual([
+			['Private', 3, 1],
+			['Bills', 1, 2],
+			['INBOX', 2, 4],
+			['Bills', 3, 3],
+			['Bills', 1, 2],
+		]);
+		await run(
+			'bulkMarkRead',
+			{},
+			items.map(({ json }) => json),
+		);
+		expect(server.commands.at(-1)).toBe('add Done 1,2,4,3');
+	});
+	it('can use another target for each item', async () => {
+		const inputs = mails.slice(1, 4).map((mail, i) => ({ ...mail, to: i ? 'Trash' : 'Done' }));
+		const items = await run('bulkMove', { targetFolder: '={{ $json.to }}' }, inputs);
+		expect(items.map(({ json }) => json.mailbox)).toEqual(['Done', 'Trash', 'Trash']);
+	});
+	it.each([
+		['is another email', { messageId: '<x>' }, /another email/],
+		['is gone', { uid: 8, messageId: undefined }, /No message with UID 8/],
+		['is in a renumbered folder', { uidValidity: '2' }, /UIDVALIDITY changed/],
+	])('check all folders first and stop if one email %s', async (_name, change, pattern) => {
+		const inputs = [bill, { ...mails[2], ...change }];
+		expect((await failure(run('bulkMove', target, inputs))).message).toMatch(pattern);
+		expect(server.commands).toEqual([]);
+		const items = await run('bulkMove', target, inputs, { proceed: true });
+		expect(items[0].json.moved).toBe(true);
+		expect(items[1].json.error).toMatch(pattern);
+		expect(items[1].pairedItem).toEqual({ item: 1 });
+	});
+	it('tell how far they got if the server fails in between', async () => {
+		server.refuses = 'INBOX';
+		const { message } = await failure(run('bulkMove', target, mails.slice(0, 3)));
+		expect(message).toBe('The server refused the request. 2 of 3 emails were already changed.');
+		const items = await run('bulkMarkRead', {}, [mails[2], { ...bill, uid: 2, messageId: '' }], {
+			proceed: true,
+		});
+		expect(items.map(({ json }) => json.error ?? json.added)).toEqual([
+			'The server refused the request.',
+			true,
+		]);
+	});
+	it('respect the maximum of the credential', async () => {
+		const credentials = { maxResults: 2 };
+		// The same email twice counts once.
+		await run('bulkMarkRead', {}, [bill, bill, mails[2]], { credentials });
+		const { message, description } = await failure(
+			run('bulkMarkRead', {}, mails.slice(0, 3), { credentials }),
+		);
+		expect(message).toMatch(/has 3 emails, but this credential allows 2/);
+		expect(description).toMatch(/Loop Over Items/);
+		const params = byHand('bulkMarkRead', { uids: '1,2,3' });
+		expect((await failure(run('bulkMarkRead', params, [{}], { credentials }))).message).toMatch(
+			/Too many UIDs/,
+		);
+	});
+	it('return one item per email for UIDs entered by hand', async () => {
+		const items = await run('bulkMove', byHand('bulkMove', { uids: '1, 3' }));
+		expect(items.map(({ json, pairedItem }: any) => [json.source.uid, pairedItem])).toEqual([
+			[1, { item: 0 }],
+			[3, { item: 0 }],
+		]);
+	});
+	it('report a failed connection for every item without repeating it', async () => {
+		const [first, ...others] = await run('bulkMarkRead', {}, [bill, mails[2], bill], {
+			proceed: true,
+			credentials: { host: '' },
+		});
+		expect(first.json.error).toMatch(/account settings/);
+		expect(others.map(({ json }) => json)).toEqual([first.json, first.json]);
+	});
+});
+
+describe('single operations with several input items', () => {
+	it('continue after an incomplete item if the node may', async () => {
+		const inputs = [bill, { uid: 2 }, { ...bill, uid: 3, messageId: '' }];
+		const items = await run('move', target, inputs, { proceed: true });
+		expect(items.map(({ json }) => json.moved ?? json.error)).toEqual([
+			true,
+			expect.stringMatching(/Missing: mailbox, uidValidity/),
+			true,
+		]);
+	});
+	it('do nothing without input', async () => {
+		expect(await run('bulkMove', target, [])).toEqual([]);
+		expect(server.logins).toBe(0);
+	});
+});
+
+describe('reading an email', () => {
+	const reading: Array<[string, string]> = emailOps
+		.filter((x) => !changing.includes(x) || x === 'get')
+		.map((x) => [
+			x,
+			x === 'get' || x === 'getThread'
+				? 'email'
+				: /download|list/.test(x)
+					? 'download'
+					: 'calendar',
+		]);
+	it.each(reading)('%s follows the previous step as well', async (operation, resource) => {
+		for (const [change, pattern] of [
+			[{ uidValidity: '' }, /Missing: uidValidity\.$/],
+			[{ messageId: '<x>' }, /another email/],
+			[{ uidValidity: '3' }, /UIDVALIDITY changed/],
+		] as const)
+			expect(
+				(await failure(run(operation, {}, [{ ...bill, ...change }], { resource }))).message,
+			).toMatch(pattern);
+	});
+	it('needs UIDVALIDITY by hand only to mark the email as read', async () => {
+		const params = byHand('get', { uidValidity: '', options: {} });
+		expect((await run('get', params))[0].json).toMatchObject({
+			mailbox: 'Bills',
+			textPlain: 'Text bill1',
+		});
+		const marking = { ...params, options: { markAsRead: true } };
+		expect((await failure(run('get', marking))).message).toMatch(/Missing: UIDVALIDITY/);
+		expect((await failure(run('get', { ...params, uid: '' }))).message).toBe('Missing: UID.');
+		expect(server.commands).toEqual([]);
+	});
+
+	type Case = [operation: string, resource: string, output: string];
+	const outputs = ['preview', 'details', 'text', 'full', 'raw'];
+	it.each([
+		...['search', 'getLatest', 'getThread', 'get'].flatMap((x) =>
+			outputs.map((output): Case => [x, 'email', output]),
+		),
+		...reading.filter(([, resource]) => resource !== 'email').map((x): Case => [...x, '']),
+	])('%s %s %s lets the next step notice another account', async (operation, resource, output) => {
+		const params: INodeParameters = output ? { output, mailbox: 'Bills' } : {};
+		const items = await run(operation, params, [bill], { resource });
+		expect(items.length).toBeGreaterThan(0);
+		// It can have the same folder with the same numbers.
+		server.folders.Bills = server.folders.Private;
+		for (const { json } of items)
+			expect((await failure(run('move', target, [json]))).message).toBe(
+				`UID ${json.uid} in "Bills" is another email than the chosen one.`,
+			);
+		expect(server.commands).toEqual([]);
+	});
+	it('returns the same preview as before up to version 3', async () => {
+		const params = { mailbox: 'Bills', options: { format: 'compact' } };
+		for (const version of [2, 3]) {
+			const [{ json }] = await run('search', params, [{}], { version });
+			expect(json).toMatchObject({ mailbox: 'Bills', preview: 'Text bill3' });
+			expect(json).not.toHaveProperty('messageId');
+		}
+	});
+});
+
+describe('the tool of an AI agent', () => {
+	it('has no previous step and needs all three details for a change', async () => {
+		const params = { mailbox: 'Bills', uid: '1', ...target };
+		expect((await failure(run('move', params, [bill], { tool: true }))).message).toMatch(
+			/^Missing: UIDVALIDITY/,
+		);
+		const [item] = await run('move', { ...params, uidValidity: '5' }, [{}], { tool: true });
+		expect(item.json.moved).toBe(true);
+	});
+});
+
+describe('the lists of the form', () => {
+	const { loadOptions } = node.methods;
+	const load = (name: keyof typeof loadOptions, allowedFolders: string, mailbox?: string) =>
+		loadOptions[name].call({
+			getNode: () => ({ parameters: {} }),
+			getCredentials: async () => ({ user: 'u', password: 'p', host: 'h', allowedFolders }),
+			getCurrentNodeParameter: () => mailbox,
+		} as any);
+	const flags = async (allowedFolders: string, mailbox?: string) =>
+		(await load('flags', allowedFolders, mailbox)).map(({ value }) => value).slice(2);
+
+	it('contain every value that is allowed without a choice', async () => {
+		// n8n marks a field as wrong if its value is not in the list.
+		const optional = node.description.properties.filter(
+			({ typeOptions, required }) => typeOptions?.loadOptionsMethod && !required,
+		);
+		expect(optional.flatMap((x) => x.displayOptions!.show!.operation).sort()).toEqual(
+			['archive', 'replyDraft', 'saveDraft', 'trash'].sort(),
+		);
+		const folders = await load('foldersOrAutomatic', 'Bills');
+		expect(folders).toEqual([
+			{ name: 'Automatic', value: '' },
+			{ name: 'Bills', value: 'Bills' },
+		]);
+		for (const { typeOptions, default: value, placeholder } of optional) {
+			expect(typeOptions!.loadOptionsMethod).toBe('foldersOrAutomatic');
+			expect(folders[0]).toEqual({ name: placeholder, value });
+		}
+	});
+	it('of flags comes from a permitted folder if the previous step decides', async () => {
+		expect(await flags('')).toEqual(['INBOX']);
+		expect(await flags('Bills\nINBOX')).toEqual(['INBOX']);
+		expect(await flags('Bills\nPrivate')).toEqual(['Bills']);
+	});
+	it('of flags comes from the mailbox that was chosen', async () => {
+		expect(await flags('Bills\nPrivate', 'Private')).toEqual(['Private']);
+		expect((await failure(flags('Bills', 'Private'))).message).toMatch(/permitted/);
+	});
+});

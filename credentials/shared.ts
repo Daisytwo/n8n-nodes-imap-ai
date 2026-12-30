@@ -1,5 +1,6 @@
 import type { INodeProperties } from 'n8n-workflow';
-export const access: INodeProperties[] = [
+import { localized } from '../nodes/Imap/helpers/language';
+const access: INodeProperties[] = [
 	{
 		displayName: 'Access Profile',
 		name: 'profile',
@@ -41,7 +42,7 @@ export function oauthFields(provider: 'google' | 'microsoft'): INodeProperties[]
 	const google = provider === 'google';
 	const microsoft = (endpoint: string) =>
 		`=https://login.microsoftonline.com/{{$self["tenant"] || "common"}}/oauth2/v2.0/${endpoint}`;
-	return [
+	return localized<INodeProperties[]>([
 		...Object.entries({
 			grantType: 'authorizationCode',
 			authentication: 'body',
@@ -71,5 +72,7 @@ export function oauthFields(provider: 'google' | 'microsoft'): INodeProperties[]
 				]),
 		{ displayName: 'Email', name: 'user', type: 'string', default: '', required: true },
 		...access,
-	];
+	]);
 }
+/** The access rules and the fields that follow them. */
+export const withAccess = (fields: INodeProperties[]) => localized([...access, ...fields]);

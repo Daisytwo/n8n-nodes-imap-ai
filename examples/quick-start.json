@@ -1,0 +1,67 @@
+{
+  "name": "IMAP · Read your first email",
+  "nodes": [
+    {
+      "id": "9ec8922a-606e-57bd-883d-35b48c7f8b48",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        100,
+        90
+      ]
+    },
+    {
+      "id": "be024674-2e8e-5178-94b7-5e916a6d9ccd",
+      "name": "Show latest email",
+      "type": "n8n-nodes-imap-agent.imap",
+      "typeVersion": 4,
+      "parameters": {
+        "account": "imapApi",
+        "resource": "email",
+        "operation": "getLatest",
+        "mailbox": "INBOX",
+        "output": "preview",
+        "options": {}
+      },
+      "position": [
+        385,
+        90
+      ]
+    },
+    {
+      "id": "c1d2bcb5-db54-5cdf-adab-00bc5fa5ac02",
+      "name": "Quick guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -200
+      ],
+      "parameters": {
+        "width": 610,
+        "height": 225,
+        "color": 5,
+        "content": "## Read your first email\n1. Open **Show latest email** and select your IMAP credential. The **Read Only** profile is enough.\n2. Run the workflow, then open the output of the IMAP node. The field **preview** shows up to 500 characters of the text.\n3. No output? Check whether there is an email in the selected folder.\n\nThe preview is created in your n8n. The workflow sends no data to an AI service and does not mark the email as read."
+      }
+    }
+  ],
+  "connections": {
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Show latest email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

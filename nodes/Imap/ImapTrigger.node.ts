@@ -24,6 +24,7 @@ import { Outage } from './helpers/outage';
 import { nodeVersion } from './helpers/version';
 import { scan, type Cursor, type ScanOptions } from './helpers/watch';
 import { triggerV1, triggerV2Filters, triggerV2Options, forVersion } from './descriptions';
+import { localized } from './helpers/language';
 import { cursorV1, itemsV1, sampleV1, settingsV1 } from './helpers/triggerV1';
 import { rowsV2, warnUnchecked, type TriggerOptions } from './helpers/triggerContent';
 
@@ -214,7 +215,7 @@ async function watch(
 	};
 }
 export class ImapTrigger implements INodeType {
-	description: INodeTypeDescription = {
+	description: INodeTypeDescription = localized({
 		displayName: 'IMAP AI Trigger',
 		name: 'imapTrigger',
 		icon: 'file:imap.svg',
@@ -247,12 +248,33 @@ export class ImapTrigger implements INodeType {
 						type: 'options',
 						default: 'new',
 						options: [
-							{ name: 'Email Deleted', value: 'deleted' },
-							{ name: 'Flags Changed', value: 'flags' },
-							{ name: 'Mailbox Changed', value: 'changed' },
-							{ name: 'New Attachment', value: 'attachment' },
-							{ name: 'New Email', value: 'new' },
-							{ name: 'New Unread Email', value: 'unread' },
+							{
+								name: 'Email Deleted',
+								value: 'deleted',
+								description: 'An email was deleted or moved to another folder',
+							},
+							{
+								name: 'Flags Changed',
+								value: 'flags',
+								description: 'An email was marked, for example as read or starred',
+							},
+							{
+								name: 'Mailbox Changed',
+								value: 'changed',
+								description: 'A new email, changed flags or a removed email',
+							},
+							{ name: 'New Email', value: 'new', description: 'Every new email' },
+							{
+								name: 'New Email with Attachments',
+								value: 'attachment',
+								description:
+									'Returns a list of the files. Use Download Attachments to get the files.',
+							},
+							{
+								name: 'New Unread Email',
+								value: 'unread',
+								description: 'New emails that nobody has read yet',
+							},
 						],
 					},
 					{
@@ -277,7 +299,7 @@ export class ImapTrigger implements INodeType {
 			triggerV2Filters,
 			...triggerV2Options,
 		],
-	};
+	});
 	methods = methods;
 	async trigger(this: ITriggerFunctions): Promise<ITriggerResponse> {
 		const legacy = this.getNode().typeVersion === 1 ? settingsV1(this) : undefined;

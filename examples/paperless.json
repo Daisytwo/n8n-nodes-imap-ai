@@ -22,16 +22,13 @@
       "id": "5fb0e943-9501-486a-b265-e3b1195d290c",
       "name": "Download PDF files",
       "type": "n8n-nodes-imap-agent.imap",
-      "typeVersion": 3,
+      "typeVersion": 4,
       "parameters": {
         "resource": "download",
         "operation": "downloadAttachments",
         "attachmentFilter": {
           "mimeType": "application/pdf"
-        },
-        "mailbox": "={{ $json.mailbox }}",
-        "uid": "={{ $json.uid }}",
-        "uidValidity": "={{ $json.uidValidity }}"
+        }
       },
       "position": [
         420,
@@ -44,7 +41,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "return $input.all().flatMap((mail, item) => (mail.json.attachments || []).map(file => ({ json: { mailbox: mail.json.mailbox, uid: mail.json.uid, filename: file.filename }, binary: { data: mail.binary[file.binaryKey] }, pairedItem: { item } })));"
+        "jsCode": "return $input.all().flatMap((mail, item) => (mail.json.attachments || []).map(file => ({ json: { mailbox: mail.json.mailbox, uid: mail.json.uid, uidValidity: mail.json.uidValidity, filename: file.filename }, binary: { data: mail.binary[file.binaryKey] }, pairedItem: { item } })));"
       },
       "position": [
         680,

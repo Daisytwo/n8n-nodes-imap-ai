@@ -3,6 +3,7 @@ import { eventTimes } from './timezone';
 import { ICAL } from '../../vendor';
 import type { ImapFlow } from 'imapflow';
 import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
+import { confirmMessageId, namesEmails, type EmailRef } from '../../helpers/email';
 import { missingMessage } from '../../helpers/errors';
 import { parts, Budget } from '../../helpers/parts';
 import { integer, jsonSafe } from '../../helpers/policy';
@@ -72,15 +73,21 @@ export function events(text: string, known?: number) {
 export async function calendar(
 	ctx: IExecuteFunctions,
 	client: ImapFlow,
-	mailbox: string,
-	uid: number,
+	email: EmailRef,
 	op: string,
 	index: number,
 	budget: Budget,
 	limit: number,
 ) {
-	const m = await client.fetchOne(String(uid), { bodyStructure: true }, { uid: true });
+	const { mailbox, uid } = email;
+	const m = await client.fetchOne(
+		String(uid),
+		{ bodyStructure: true, ...(namesEmails(ctx) ? { envelope: true } : {}) },
+		{ uid: true },
+	);
 	if (!m) throw missingMessage(uid, mailbox);
+	const messageId = m.envelope?.messageId;
+	await confirmMessageId(client, email, messageId);
 	const seq = ctx.getNodeParameter('knownSequence', index, -1);
 	const known = seq === -1 ? undefined : integer(seq, 'Known sequence', 0);
 	const attachments = parts(m.bodyStructure).filter(
@@ -106,6 +113,7 @@ export async function calendar(
 			mailbox,
 			part: file.part,
 			uidValidity: client.mailbox && String(client.mailbox.uidValidity),
+			messageId,
 		};
 		const text = op === 'extractIcs' ? '' : calendarText(bytes, file.charset);
 		if (op === 'prepareSync') {
