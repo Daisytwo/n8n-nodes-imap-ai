@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.5.0 — 2026-12-30
+## 1.5.0 — 2026-12-31
 
-New nodes use node version 4, new triggers still version 3. Saved nodes of versions 1 to 3 keep their fields and their output. The [README](README.md#node-versions) compares the versions.
+New nodes use node version 4, new triggers still version 3. Saved nodes of versions 1 to 3 keep their fields and, apart from the fixes below, their output. The [README](README.md#node-versions) compares the versions.
 
 ### New in node version 4
 
@@ -10,10 +10,18 @@ New nodes use node version 4, new triggers still version 3. Saved nodes of versi
 - **Use Email from Previous Step** is the default of all operations on given emails: Move, Copy, Archive, Restore, Move to Trash, Delete Permanently, all flags, reply drafts and both bulk operations, and also reading, downloads and invitations. If a detail is missing in any input item, the node stops before the first change.
 - **Enter Manually** is still possible, also with expressions. No field has a default anymore, and changes require all three. If they name the email of the input item, its mailbox and Message-ID have to fit as well. Otherwise, only the optional field **Message ID** reveals a wrong folder or account with the same numbers.
 - A Message-ID in the input is compared with the email on the server, which also reveals a wrong account. All reading operations now return it, even in the short preview.
-- **Bulk Move** and **Bulk Mark Read** take all emails of the input, also from several folders, and check all folders before the first change.
+- **Bulk Move** and **Bulk Mark Read** take all emails of the input, also from several folders. They check all emails and target folders before the first change. An email in several input items is only changed once, and the node stops if they name two targets for it.
+- If a node stops after some emails were already changed, the error tells how many.
 - The output of a change names the email where it is now, so that the next step continues with the same one.
 - **Output** replaces Output Format, Include Body and Include Attachments. Search and Get Latest return a short preview by default.
 - As a tool of an AI agent, the node has no previous step. The model has to name all three details for a change, and can add the Message-ID.
+
+### Fixed in all node versions
+
+- **Files without a name are no longer overlooked.** An invoice whose sender did not name the PDF was missing in New Email with Attachments, the search filters for files, file lists and Download Attachments. These files come after all others, so that `attachment_0` is still the same file in existing workflows. Embedded images, digital signatures and other versions of the text still need a name to be listed.
+- **Every part number that Get returns works in Download Attachments**, also for embedded images without a name. A forwarded message that is embedded in the text and consists of a single file is the only exception.
+- **The trigger no longer skips emails if the inbox is written differently than before**, for example INBOX instead of Inbox.
+- **Save Reply Draft** saves exactly the recipients that its output names. A repeated address in Cc or Bcc was saved twice, and a group now becomes its single addresses.
 
 ### Changed in all node versions
 

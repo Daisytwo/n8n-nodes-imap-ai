@@ -108,13 +108,7 @@ function fromPreviousStep(item: IDataObject, unchanged: string): EmailRef {
 }
 
 /** Emails that were entered by hand, by expressions or by an AI agent. */
-function fromFields(
-	ctx: IExecuteFunctions,
-	i: number,
-	op: string,
-	max: number,
-	unchanged: string,
-): EmailRef[] {
+function fromFields(ctx: IExecuteFunctions, i: number, op: string, unchanged: string): EmailRef[] {
 	const param = (name: string) => ctx.getNodeParameter(name, i, '');
 	const bulk = bulkOps.includes(op);
 	const values = {
@@ -129,7 +123,7 @@ function fromFields(
 			`Missing: ${gaps.map((name) => labels[name]).join(', ')}.${unchanged}`,
 			'Mailbox, UID and UIDVALIDITY only name an email together. Search and the trigger return all of them.',
 		);
-	const list = bulk ? uids(String(values.uid), max) : [integer(values.uid, 'UID')];
+	const list = bulk ? uids(String(values.uid)) : [integer(values.uid, 'UID')];
 	const entered = bulk ? undefined : param('messageId');
 	const messageId = blank(entered) ? undefined : String(entered);
 	const refs = list.map((uid) => complete(values, uid, messageId));
@@ -159,19 +153,14 @@ function fromFields(
 }
 
 /** The emails that an input item stands for. Only bulk operations with UIDs by hand have several. */
-export function chosenEmails(
-	ctx: IExecuteFunctions,
-	i: number,
-	op: string,
-	max = Infinity,
-): EmailRef[] {
+export function chosenEmails(ctx: IExecuteFunctions, i: number, op: string): EmailRef[] {
 	const options = ctx.getNodeParameter('options', i, {}) as { markAsRead?: boolean };
 	const changes =
 		[...changeOps, 'replyDraft'].includes(op) || (op === 'get' && !!options.markAsRead);
 	const unchanged = changes ? ' Nothing was changed.' : '';
 	return usesPreviousStep(ctx)
 		? [fromPreviousStep(ctx.getInputData()[i]?.json ?? {}, unchanged)]
-		: fromFields(ctx, i, op, max, unchanged);
+		: fromFields(ctx, i, op, unchanged);
 }
 
 const byUid = { uid: true };
@@ -180,7 +169,8 @@ const plainId = (id = '') => id.replace(/[\s<>]/g, '');
 
 /**
  * Stop if the UID belongs to another email than the chosen one. Empty brackets are compared as well.
- * They are the ID of a few emails, but mostly the result of an expression that found nothing.
+ * They are the ID of a few emails, but mostly the result of an expression that found nothing. An
+ * email without the header has no ID at all, not an empty one.
  */
 export async function confirmMessageId(
 	client: ImapFlow,
@@ -188,29 +178,42 @@ export async function confirmMessageId(
 	actual?: string,
 ) {
 	if (messageId === undefined) return;
-	const wanted = plainId(messageId);
-	if (plainId(actual) === wanted) return;
+	const fits = (id?: string) => !blank(id) && plainId(id) === plainId(messageId);
+	if (fits(actual)) return;
 	// The envelope only holds one Message-ID and leaves out what the server cannot read.
 	const message = await client.fetchOne(String(uid), { uid: true, headers: ['Message-ID'] }, byUid);
 	const headers = String((message && message.headers) || '').replace(/\r?\n[ \t]+/g, ' ');
-	for (const [, id] of headers.matchAll(/^message-id:(.*)$/gim)) if (plainId(id) === wanted) return;
+	for (const [, id] of headers.matchAll(/^message-id:(.*)$/gim)) if (fits(id)) return;
 	throw new EmailRefError(
 		`UID ${uid} in "${mailbox}" is another email than the chosen one.`,
 		'The Message-ID differs. Check that account, mailbox and Message-ID are those of the node that found the email, then search again.',
 	);
 }
 
-/** Check that these emails of one folder still exist and are the chosen ones. Adds their Message-IDs. */
-export async function confirmEmails(client: ImapFlow, refs: EmailRef[]) {
+/**
+ * Check that these emails of one folder still exist and are the chosen ones. Returns them with their
+ * Message-IDs. `fail` stops with an error, or leaves out an email that is gone or another one.
+ */
+export async function confirmEmails<T extends EmailRef>(
+	client: ImapFlow,
+	refs: T[],
+	fail: (error: Error, ref: T) => void,
+): Promise<T[]> {
 	const [{ mailbox, uidValidity }] = refs;
 	await select(client, mailbox, uidValidity);
 	const found = new Map<number, string | undefined>();
 	const list = refs.map(({ uid }) => uid);
 	for await (const m of client.fetch(list, { uid: true, envelope: true }, byUid))
 		found.set(m.uid, m.envelope?.messageId);
-	for (const ref of refs) {
-		if (!found.has(ref.uid)) throw missingMessage(ref.uid, mailbox);
-		await confirmMessageId(client, ref, found.get(ref.uid));
-	}
-	return refs.map((ref) => ({ messageId: found.get(ref.uid), ...ref }));
+	const confirmed: T[] = [];
+	for (const ref of refs)
+		try {
+			if (!found.has(ref.uid)) throw missingMessage(ref.uid, mailbox);
+			const actual = found.get(ref.uid);
+			await confirmMessageId(client, ref, actual);
+			confirmed.push({ ...ref, messageId: ref.messageId ?? actual });
+		} catch (error) {
+			fail(error, ref);
+		}
+	return confirmed;
 }

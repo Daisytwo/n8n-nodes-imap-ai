@@ -156,8 +156,33 @@ describe('reply drafts', () => {
 		expect((json.cc as any[]).map(({ address }) => address)).toEqual(addresses);
 		expect(json.cc).toContainEqual({ name: 'Dora, Büro', address: 'dora@example.org' });
 		expect(json.bcc).toEqual([{ name: 'Archiv', address: 'archive@example.org' }]);
+		expect(list('cc')).toEqual(addresses);
 		expect(list('bcc')).toEqual(['archive@example.org']);
 		expect((await save('replyDraft')).json).not.toHaveProperty('bcc');
+	});
+	it('saves exactly the copies that its output names', async () => {
+		const twice = 'Eva <eva@example.org>, EVA@example.org, tom@example.org, Eva <eva@example.org>';
+		const group = 'Team: tom@example.org, "Groß, Eva" <eva@example.org>, tom@example.org;';
+		for (const [text, expected] of [
+			[twice, ['Eva <eva@example.org>', 'tom@example.org']],
+			[group, ['tom@example.org', '"Groß, Eva" <eva@example.org>']],
+			['ben@example.org', ['ben@example.org']],
+			['Nobody:;', []],
+			[' ', []],
+		] as const)
+			for (const replyAll of [false, true]) {
+				const draftOptions = { cc: text, bcc: text };
+				const { json, parsed } = await save('replyDraft', { replyAll, draftOptions });
+				const write = ({ name, address }: { name?: string; address?: string }) =>
+					!name ? address : `${/,/.test(name) ? `"${name}"` : name} <${address}>`;
+				const inDraft = (field: 'cc' | 'bcc') =>
+					[parsed[field] ?? []].flat().flatMap(({ value }) => value.map(write));
+				const typedCopies = inDraft('cc').filter((x) => !/^(?:ben|Cleo)/.test(x!));
+				expect(typedCopies).toEqual(expected.filter((x) => !x.startsWith('ben')));
+				expect(inDraft('bcc')).toEqual(expected);
+				expect(((json.cc ?? []) as any[]).map(write)).toEqual(inDraft('cc'));
+				expect(((json.bcc ?? []) as any[]).map(write)).toEqual(inDraft('bcc'));
+			}
 	});
 	it('leaves out an alias that is set as sender', async () => {
 		const r = await save('replyDraft', {
@@ -282,6 +307,13 @@ describe('draft options', () => {
 			['Angebot grün.pdf', 'application/pdf', '%PDF-'],
 			['note', 'text/plain', 'x'],
 		]);
+	});
+	it('keeps the copies of a new draft as they were typed', async () => {
+		const cc = 'Team: ben@example.org, cleo@example.org;, ben@example.org';
+		const r = await save('saveDraft', { ...draft, draftOptions: { cc, bcc: ' ' } });
+		expect(r.raw).toContain('Cc: Team:ben@example.org, cleo@example.org;, ben@example.org');
+		expect(r.raw).not.toContain('Bcc:');
+		expect(r.json).not.toHaveProperty('cc');
 	});
 	it('refuses attachments above the limit, unknown fields and header injection', async () => {
 		const attach = (attachments: string, data = files) =>

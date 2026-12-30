@@ -209,6 +209,97 @@ describe('embedded images', () => {
 	});
 });
 
+describe('files without a name', () => {
+	const leaf = (type: string, part: string, more: object = {}) => ({ type, part, ...more });
+	const multi = (kind: string, ...childNodes: object[]) => ({
+		type: 'multipart/' + kind,
+		childNodes,
+	});
+	const text = leaf('text/plain', '1');
+	const numbers = (structure: object, every = false) =>
+		parts(structure as any, every).map(({ part }) => part);
+	it.each(['application/pdf', 'APPLICATION/PDF', 'application/zip', 'image/tiff', 'audio/wav'])(
+		'%s counts as an attachment',
+		(type) => {
+			for (const disposition of [undefined, 'inline', 'INLINE', 'attachment', 'attachement'])
+				expect(numbers(multi('mixed', text, leaf(type, '2', { disposition })))).toEqual(['2']);
+			// The message can also consist of the file alone.
+			expect(parts({ type } as any)).toMatchObject([{ part: '1', filename: '' }]);
+		},
+	);
+	it('is a PDF everywhere, but nothing else that belongs to the text or the message', () => {
+		const signatures = ['pgp-signature', 'pkcs7-signature', 'x-pkcs7-signature'];
+		for (const kind of ['alternative', 'related', 'signed', 'encrypted', 'report', 'mixed']) {
+			const inside = (type: string) => numbers(multi(kind, text, leaf(type, '2')));
+			expect(inside('application/pdf')).toEqual(['2']);
+			for (const type of signatures) expect(inside('application/' + type)).toEqual([]);
+			const expected = ['signed', 'mixed'].includes(kind) ? ['2'] : [];
+			for (const type of ['application/octet-stream', 'image/png'])
+				expect(inside(type)).toEqual(expected);
+		}
+		const logo = leaf('image/png', '2', { id: '<logo>' });
+		const others = [
+			logo,
+			{ ...logo, disposition: 'inline' },
+			leaf('text/enriched', '2'),
+			leaf('text/x-amp-html', '2'),
+			leaf('message/delivery-status', '2'),
+			leaf('message/disposition-notification', '2'),
+			multi('mixed'),
+		];
+		for (const part of others) expect(numbers(multi('mixed', text, part))).toEqual([]);
+		expect(numbers({ type: 'text/plain' })).toEqual([]);
+		expect(numbers(multi('related', text, logo))).toEqual([]);
+	});
+	it('never renumbers the files with a name', () => {
+		const named = leaf('application/pdf', '4', { parameters: { name: 'a.pdf' } });
+		const event = leaf('text/calendar', '5');
+		const all = multi('mixed', text, leaf('application/pdf', '2'), leaf('image/png', '3'));
+		all.childNodes.push(named, event);
+		expect(numbers(all)).toEqual(['4', '5', '2', '3']);
+	});
+	it('can be chosen by every number that Get lists', () => {
+		const logo = leaf('image/png', '1.2', { id: '<logo>' });
+		const all = multi(
+			'mixed',
+			multi('related', leaf('text/html', '1.1'), logo),
+			leaf('message/delivery-status', '2'),
+			leaf('text/rfc822-headers', '3'),
+			leaf('text/plain', '4', { disposition: 'attachement' }),
+			{ type: 'message/rfc822', part: '5', childNodes: [text, leaf('application/pdf', '5.2')] },
+		);
+		expect(numbers(all)).toEqual(['5']);
+		expect(numbers(all, true)).toEqual(['5', '1.2', '3', '4', '5.2']);
+		expect(parts(all as any, true)[1]).toMatchObject({ embedded: true });
+	});
+	it('are found by a search for files, but not by a name', async () => {
+		const pdf = leaf('application/pdf', '2', { disposition: 'inline' });
+		const mails = {
+			INBOX: {
+				1: { id: 'file', structure: multi('mixed', text, pdf) },
+				2: {
+					id: 'logo',
+					structure: multi('related', text, leaf('image/png', '2', { id: '<logo>' })),
+				},
+			},
+		};
+		for (const version of [1, 2, 3]) {
+			const found = async (searchFilters: object, options = {}) =>
+				(await run(server(mails), 'search', { searchFilters, options }, version)).map(
+					({ subject, hasAttachments }) => [subject, hasAttachments],
+				);
+			expect(await found({ hasAttachment: true })).toEqual([['file', undefined]]);
+			expect(await found({ mimeType: 'application/pdf' })).toEqual([['file', undefined]]);
+			expect(await found({ mimeType: 'image/*' })).toEqual([]);
+			expect(await found({ filename: 'pdf' })).toEqual([]);
+			expect(await found({}, { format: 'compact' })).toEqual([
+				['logo', false],
+				['file', true],
+			]);
+		}
+	});
+});
+
 describe('attachment filters', () => {
 	const file = (part: string, filename: string, contentType = 'application/pdf') => ({
 		part,

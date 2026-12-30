@@ -14,7 +14,7 @@ export function integer(value: unknown, name: string, min = 1, max = 4294967295)
 		throw new Error(`${name} must be an integer between ${min} and ${max}`);
 	return n;
 }
-export function uids(raw: string, max: number): number[] {
+export function uids(raw: string, max = Infinity): number[] {
 	const list = Array.from(new Set(raw.split(',').map((s) => integer(s.trim(), 'UID'))));
 	if (list.length > max) throw new Error('Too many UIDs for this credential');
 	return list;

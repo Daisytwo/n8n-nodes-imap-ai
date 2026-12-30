@@ -116,7 +116,9 @@ Die Suchfilter für Dateien wählen nur die E-Mails aus. Von einem Treffer bekom
 
 Ist das HTML extrem groß oder verschachtelt, liefert die Node den Text ohne Gestaltung. So kann eine bösartige Nachricht n8n nicht zum Absturz bringen.
 
-Textbereinigung entfernt bei Bedarf Zitate und übliche Signaturtrenner. **Remove Quotes** lässt Zeilen mit `>` weg und alles unterhalb der Einleitung einer früheren Nachricht, wie Gmail, Thunderbird und Outlook sie auf Deutsch und Englisch schreiben. Beginnt eine Nachricht mit den Kopfzeilen von Outlook, gilt sie als weitergeleitet und bleibt erhalten. Die Erkennung ist heuristisch. Die bereinigte Ausgabe lässt das ursprüngliche HTML weg, sofern die Nachricht Text enthält. **Download Attachments** lädt die ausgewählten MIME-Teile als Datenstrom in `attachment_0`, `attachment_1` und weitere Felder. Mit **Part Number** wählst du sie nach der Nummer `part` aus, mehrere durch Kommas getrennt. Benannte Inline-Dateien und Kalenderteile zählen mit. Bei Überschreitung der Obergrenze schlägt das Eingabe-Item fehl.
+Textbereinigung entfernt bei Bedarf Zitate und übliche Signaturtrenner. **Remove Quotes** lässt Zeilen mit `>` weg und alles unterhalb der Einleitung einer früheren Nachricht, wie Gmail, Thunderbird und Outlook sie auf Deutsch und Englisch schreiben. Beginnt eine Nachricht mit den Kopfzeilen von Outlook, gilt sie als weitergeleitet und bleibt erhalten. Die Erkennung ist heuristisch. Die bereinigte Ausgabe lässt das ursprüngliche HTML weg, sofern die Nachricht Text enthält. **Download Attachments** lädt die ausgewählten MIME-Teile als Datenstrom in `attachment_0`, `attachment_1` und weitere Felder. Mit **Part Number** wählst du sie nach der Nummer `part` aus, mehrere durch Kommas getrennt. Bei Überschreitung der Obergrenze schlägt das Eingabe-Item fehl.
+
+**Als Datei zählt, was auch ein Mailprogramm als Anhang zeigt.** Dazu gehören Kalendereinladungen und Dateien ohne Namen, etwa eine PDF-Datei, die der Absender nicht benannt hat. Dateien ohne Namen stehen in der Liste hinter allen anderen, und ein Filter nach dem Namen findet sie nicht. Bilder im HTML-Text und digitale Signaturen stehen nur in der Liste, wenn sie einen Namen haben. Sonst lädst du sie über ihre Nummer, die Get mit **Everything with Files** nennt.
 
 ### Absenderprüfung und Abmeldelink
 
@@ -143,9 +145,19 @@ Beides findest du unter **Options** der Leseoperationen und des Triggers ab Node
 - **Alle Angaben kommen aus derselben Eingabe.** Fehlt `mailbox`, `uid` oder `uidValidity`, bricht die Node ab. Bei mehreren Eingaben prüft sie zuerst alle und ändert bis dahin nichts.
 - **Kennt die Eingabe die Message-ID, wird sie verglichen.** So fällt auch ein falsch gewähltes Konto auf, das denselben Ordner mit denselben Nummern enthält. Fehlt die Message-ID oder ist sie in beiden Konten gleich, kann die Node die Konten nicht unterscheiden. Der Trigger liefert sie bei neuen E-Mails, Version 4 bei jeder E-Mail außer nach Save Draft, Save Reply Draft und Append.
 - **Lässt eine Node dazwischen die Felder weg,** wähle **Enter Manually** und übernimm sie mit Ausdrücken, etwa `{{ $('Search').item.json.mailbox }}`. Zum Schreiben sind Ordner, UID und UIDVALIDITY Pflicht. Zum Lesen genügen Ordner und UID, dann fällt eine Verwechslung aber nicht auf. Übernimm auch die **Message ID**. Ohne sie erkennt die Node einen falschen Ordner oder ein falsches Konto mit denselben Nummern nur, wenn die Eingabe dieselbe E-Mail nennt.
-- **Bulk Move** und **Bulk Mark Read** bearbeiten alle Eingaben zusammen, mit einer Anfrage je Ordner. Vor der ersten Änderung prüfen sie alle Ordner. Es gilt das Limit **Maximum Results per Input** der Zugangsdaten.
+- **Bulk Move** und **Bulk Mark Read** bearbeiten alle Eingaben zusammen, mit einer Anfrage je Ordner und Ziel. Vor der ersten Änderung prüfen sie alle E-Mails und Zielordner. Steht eine E-Mail mehrfach in der Eingabe, wird sie nur einmal bearbeitet. Bei zwei verschiedenen Zielen für dieselbe E-Mail bricht die Node ab. Es gilt das Limit **Maximum Results per Input** der Zugangsdaten.
 - **Die Ausgabe nennt die E-Mail dort, wo sie jetzt liegt,** und unter `source` den alten Ort. Nach **Copy** bleibt es das Original, die Kopie steht unter `copy`. Teilt der Server die neue UID nicht mit, fehlt sie, und ein folgender Schritt bricht ab.
 - **Als Werkzeug eines KI-Agenten** gibt es keinen vorherigen Schritt. Das Modell muss zum Schreiben alle drei Angaben nennen. Lass es auch die Message-ID übernehmen, wie im Beispiel [KI-Assistent](examples/assistant.json).
+
+**Bei mehreren Eingaben kann ein Fehler auftreten, wenn frühere E-Mails schon geändert sind.** IMAP kann Änderungen nicht zurücknehmen. Wann ein Fehler auffällt, hängt von der Operation ab:
+
+| Fehler | Move, Delete und andere einzelne Aktionen | Bulk Move und Bulk Mark Read |
+| --- | --- | --- |
+| Ordner, UID oder UIDVALIDITY fehlt in einer Eingabe | vor der ersten Änderung | vor der ersten Änderung |
+| E-Mail nicht mehr da, falsche Message-ID, Zielordner fehlt | erst bei der betroffenen Eingabe | vor der ersten Änderung |
+| Verbindungsabbruch, fehlende Rechte, volles Postfach, Änderungen durch andere Programme | während der Änderung | während der Änderung |
+
+Bricht die Node ab, steht in der Fehlermeldung, wie viele E-Mails schon geändert sind. Mit **Continue on Fail** bekommen nur die betroffenen Eingaben einen Fehler. Die übrigen laufen weiter.
 
 In den Versionen 1 bis 3 gibst du Ordner und UID einzeln an, bei Sammelaktionen die UIDs eines Ordners durch Kommas getrennt. **Expected UIDVALIDITY** schützt dort vor veralteten Zuordnungen, aber nicht vor einem falschen Ordner mit denselben Nummern.
 
@@ -167,7 +179,7 @@ Endgültiges Löschen von Nachrichten erfordert UIDPLUS. Beim Verschieben ohne M
 - **Reply to All** setzt die übrigen Empfänger in Cc. Deine eigene Adresse fehlt dabei, wenn sie der Benutzer der Zugangsdaten ist oder unter **From** steht. Trage bei einem Alias **From** ein.
 - **Quote Original Message** hängt den ursprünglichen Text unter deinen und ist zunächst an. HTML-Nachrichten werden als Text zitiert, ohne Bilder und Formatierung.
 - Unter **Options** ergänzt du From, Cc, Bcc, Anhänge aus Binärfeldern und einen HTML-Text. Das gilt auch für **Save Draft**.
-- Die Ausgabe enthält alle Empfänger des Entwurfs in `to`, `cc` und `bcc`.
+- Die Ausgabe enthält genau die Empfänger des Entwurfs in `to`, `cc` und `bcc`. Doppelte Adressen lässt die Node weg, und aus einer Gruppe werden einzelne Adressen.
 
 Die ursprüngliche Nachricht bleibt unverändert und gilt nicht als beantwortet, denn es wurde noch nichts versendet. Ihre Anhänge werden nicht übernommen.
 

@@ -63,7 +63,7 @@ export async function download(
 			...(binary ? { binary } : {}),
 		};
 	}
-	// Get also lists the files inside of a forwarded message, so their numbers have to work here.
+	// Every number that Get lists has to work here, even that of a file in a forwarded message.
 	const attachments = matching(parts(message.bodyStructure, !!filter.part), filter);
 	const binary: IBinaryKeyData = {};
 	const metadata = [];
