@@ -64,22 +64,28 @@ export class EmailRefError extends Error {
 const labels = { mailbox: 'Mailbox', uid: 'UID', uidValidity: 'UIDVALIDITY' };
 type Field = keyof typeof labels;
 type Values = Partial<Record<Field, unknown>>;
-const blank = (value: unknown) =>
-	value === undefined || value === null || String(value).trim() === '';
+const plain = (value: unknown) => String(value ?? '').trim();
+const blank = (value: unknown) => plain(value) === '';
 const missing = (values: Values, needed = Object.keys(labels) as Field[]) =>
 	needed.filter((name) => blank(values[name]));
 
-function complete(values: Values, uid: unknown, messageId?: unknown): EmailRef {
-	const uidValidity = blank(values.uidValidity) ? '' : String(values.uidValidity).trim();
+function complete(values: Values, uid: unknown, messageId?: string): EmailRef {
+	const uidValidity = plain(values.uidValidity);
 	if (uidValidity && !/^\d{1,20}$/.test(uidValidity))
 		throw new Error('UIDVALIDITY must be a number');
 	return {
 		mailbox: folderPath(String(values.mailbox)),
 		uid: integer(uid, 'UID'),
 		uidValidity,
-		...(typeof messageId === 'string' && messageId.trim() ? { messageId } : {}),
+		...(messageId === undefined ? {} : { messageId }),
 	};
 }
+
+/** Other nodes may use this name for something else. A Message-ID is a text, or a list with one. */
+const inputId = ({ messageId }: IDataObject) =>
+	(typeof messageId === 'string' || Array.isArray(messageId)) && !blank(messageId)
+		? String(messageId)
+		: undefined;
 
 /** Whether this version of the node only acts on emails that are named completely. */
 export const namesEmails = (ctx: Pick<IExecuteFunctions, 'getNode'>) => nodeVersion(ctx) >= 4;
@@ -98,7 +104,7 @@ function fromPreviousStep(item: IDataObject, unchanged: string): EmailRef {
 			`The input item does not name an email completely. Missing: ${gaps.join(', ')}.${unchanged}`,
 			'Connect this node to the IMAP node that found the email. If another node in between drops these fields, select "Enter Manually" and take all of them from that IMAP node with expressions.',
 		);
-	return complete(item, item.uid, item.messageId);
+	return complete(item, item.uid, inputId(item));
 }
 
 /** Emails that were entered by hand, by expressions or by an AI agent. */
@@ -124,23 +130,31 @@ function fromFields(
 			'Mailbox, UID and UIDVALIDITY only name an email together. Search and the trigger return all of them.',
 		);
 	const list = bulk ? uids(String(values.uid), max) : [integer(values.uid, 'UID')];
-	const messageId = bulk ? undefined : param('messageId');
+	const entered = bulk ? undefined : param('messageId');
+	const messageId = blank(entered) ? undefined : String(entered);
 	const refs = list.map((uid) => complete(values, uid, messageId));
 
 	// Folders and even accounts can share UID and UIDVALIDITY. If both come from the input, whatever
 	// else it knows about this email has to fit, or the server would change another one without error.
 	const item = ctx.getInputData()[i]?.json ?? {};
-	const same = refs.find(({ uid }) => String(uid) === String(item.uid));
-	if (!same || missing(item).length || same.uidValidity !== String(item.uidValidity)) return refs;
-	const known = typeof item.messageId === 'string' ? item.messageId : '';
-	// With another Message-ID, somebody chose another email. The server has to confirm it later.
-	if (same.messageId && plainId(known) && plainId(same.messageId) !== plainId(known)) return refs;
+	const [uid, uidValidity] = [item.uid, item.uidValidity].map((value) => Number(plain(value)));
+	const same = refs.find((ref) => ref.uid === uid);
+	if (!same || missing(item).length || Number(same.uidValidity) !== uidValidity) return refs;
+	const known = inputId(item);
+	if (messageId && known && plainId(messageId) !== plainId(known)) {
+		// With another Message-ID, somebody chose another email. The server has to confirm it later.
+		if (plainId(messageId)) return refs;
+		throw new EmailRefError(
+			`The entered Message-ID is empty, but the input email has one.${unchanged}`,
+			'Check the expression in "Message ID" or leave the field blank.',
+		);
+	}
 	if (folderPath(String(item.mailbox)) !== same.mailbox)
 		throw new EmailRefError(
 			`UID and UIDVALIDITY belong to the input email in "${String(item.mailbox)}", but the mailbox is "${same.mailbox}".${unchanged}`,
 			'Another email can have the same numbers in another folder. Take the mailbox from the same email, or select "Use Email from Previous Step". To choose the other one, enter its Message-ID as well.',
 		);
-	same.messageId ||= known;
+	same.messageId ??= known;
 	return refs;
 }
 
@@ -164,23 +178,25 @@ const byUid = { uid: true };
 /** Servers and parsers treat brackets and line breaks around a Message-ID differently. */
 const plainId = (id = '') => id.replace(/[\s<>]/g, '');
 
-/** Stop if the UID belongs to another email than the chosen one. */
+/**
+ * Stop if the UID belongs to another email than the chosen one. Empty brackets are compared as well.
+ * They are the ID of a few emails, but mostly the result of an expression that found nothing.
+ */
 export async function confirmMessageId(
 	client: ImapFlow,
 	{ mailbox, uid, messageId }: EmailRef,
 	actual?: string,
 ) {
+	if (messageId === undefined) return;
 	const wanted = plainId(messageId);
-	if (!wanted || plainId(actual) === wanted) return;
+	if (plainId(actual) === wanted) return;
 	// The envelope only holds one Message-ID and leaves out what the server cannot read.
 	const message = await client.fetchOne(String(uid), { uid: true, headers: ['Message-ID'] }, byUid);
-	const lines = String((message && message.headers) || '')
-		.replace(/\r?\n[ \t]+/g, ' ')
-		.split(/\r?\n/);
-	if (lines.some((line) => plainId(line.replace(/^message-id:/i, '')) === wanted)) return;
+	const headers = String((message && message.headers) || '').replace(/\r?\n[ \t]+/g, ' ');
+	for (const [, id] of headers.matchAll(/^message-id:(.*)$/gim)) if (plainId(id) === wanted) return;
 	throw new EmailRefError(
 		`UID ${uid} in "${mailbox}" is another email than the chosen one.`,
-		'The Message-ID differs. Check that mailbox and account are those of the node that found the email, then search again.',
+		'The Message-ID differs. Check that account, mailbox and Message-ID are those of the node that found the email, then search again.',
 	);
 }
 

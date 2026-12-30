@@ -354,6 +354,52 @@ describe('the email that a node of version 4 changes', () => {
 		expect((await failure(markRead('<x>', bill))).message).toMatch(/another email than the chosen/);
 		expect(server.commands).toEqual(['add Bills 1', 'add Bills 1']);
 	});
+	it.each(changing.filter((x) => !bulkOps.includes(x)))(
+		'%s by hand does not skip the comparison for empty brackets',
+		async (operation) => {
+			const before = snapshot();
+			const elsewhere = { ...bill, messageId: '<elsewhere@example.org>' };
+			for (const messageId of ['<>', ' < > ', '<><>']) {
+				const params = byHand(operation, { messageId });
+				expect((await failure(run(operation, params, [elsewhere]))).message).toBe(
+					'The entered Message-ID is empty, but the input email has one. Nothing was changed.',
+				);
+				expect((await failure(run(operation, params))).message).toBe(
+					'UID 1 in "Bills" is another email than the chosen one.',
+				);
+			}
+			expect(server.commands).toEqual([]);
+			expect(snapshot()).toEqual(before);
+		},
+	);
+	it('accepts empty brackets if the email really has them', async () => {
+		server.folders.Bills.mails.get(1).id = '';
+		const input = { ...bill, messageId: '<>' };
+		await run('markRead', {}, [input]);
+		await run('markRead', byHand('markRead', { messageId: '<>' }), [input]);
+		await run('markRead', byHand('markRead', { messageId: '<>' }));
+		expect(server.commands).toHaveLength(3);
+		expect((await failure(run('markRead', {}, [bill]))).message).toMatch(/another email/);
+	});
+	it('compares an entered Message-ID even if it is no text', async () => {
+		const byField = byHand('markRead', { messageId: '={{ $json.id }}' });
+		await run('markRead', byField, [{ id: ['<bill1>'] }]);
+		for (const id of [42, ['<bill1>', '<bill2>'], { id: '<bill1>' }])
+			expect((await failure(run('markRead', byField, [{ id }]))).message).toMatch(/another email/);
+		expect(server.commands).toHaveLength(1);
+	});
+	it('recognizes the email of the input however its numbers are written', async () => {
+		const messageId = '<elsewhere@example.org>';
+		for (const uid of [1, '1', '01', [1]])
+			for (const uidValidity of [5, '5', ' 5 ', '05', ['5']])
+				for (const id of [messageId, [messageId]]) {
+					const input = { ...bill, uid, uidValidity, messageId: id };
+					expect((await failure(run('markRead', byHand('markRead'), [input]))).message).toBe(
+						'UID 1 in "Bills" is another email than the chosen one.',
+					);
+				}
+		expect(server.commands).toEqual([]);
+	});
 	it('can choose another email than the input by hand', async () => {
 		const markRead = (values: INodeParameters, input: IDataObject = bill) =>
 			run('markRead', byHand('markRead', values), [input]);
@@ -397,8 +443,10 @@ describe('the email that a node of version 4 changes', () => {
 });
 
 describe('every combination of input and fields', () => {
-	// Both folders use the same numbers. The Message-ID of an email consists of its folder and UID.
-	const ids = ['', '<Bills1>', '<Bills2>', '<Private1>', '<elsewhere>'];
+	// Both folders use the same numbers. The Message-ID of an email consists of its folder and UID,
+	// but one of them has only empty brackets.
+	const idAt = (mailbox: string, uid: unknown) => (mailbox + uid).replace('Private2', '');
+	const ids = ['', '<>', '<Bills1>', '<Private1>', '<elsewhere>'];
 	const emails = ['Bills', 'Private', ''].flatMap((mailbox) =>
 		[1, 2, ''].flatMap((uid) =>
 			['5', '6', ''].flatMap((uidValidity) =>
@@ -409,10 +457,12 @@ describe('every combination of input and fields', () => {
 	type Named = (typeof emails)[number];
 	const complete = ({ mailbox, uid, uidValidity }: Named) => !!(mailbox && uid && uidValidity);
 	const exists = ({ mailbox, uid, uidValidity, messageId }: Named) =>
-		uidValidity === '5' && (!messageId || messageId === `<${mailbox}${uid}>`);
+		uidValidity === '5' && (!messageId || messageId === `<${idAt(mailbox, uid)}>`);
 	const expectChange = async (params: INodeParameters, input: Named, chosen: Named | null) => {
 		for (const path of ['Bills', 'Private'])
-			server.folders[path].mails = new Map([1, 2].map((n) => [n, { id: path + n, flags: [] }]));
+			server.folders[path].mails = new Map(
+				[1, 2].map((n) => [n, { id: idAt(path, n), flags: [] }]),
+			);
 		server.commands.length = 0;
 		await run('markRead', params, [input]).catch(() => undefined);
 		const expected = chosen ? [`add ${chosen.mailbox} ${chosen.uid}`] : [];
@@ -430,12 +480,16 @@ describe('every combination of input and fields', () => {
 	it('changes the email of the fields, unless the input knows better', async () => {
 		for (const fields of emails.filter(complete))
 			for (const input of emails) {
-				const both = fields.messageId && input.messageId;
+				// Another Message-ID means another email, but empty brackets do not name any.
+				const another =
+					input.messageId &&
+					input.messageId !== fields.messageId &&
+					!['', '<>'].includes(fields.messageId);
 				const same =
 					complete(input) &&
 					input.uid === fields.uid &&
 					input.uidValidity === fields.uidValidity &&
-					(!both || input.messageId === fields.messageId);
+					!another;
 				const fits = !same || (input.mailbox === fields.mailbox && exists(input));
 				const chosen = exists(fields) && fits ? fields : null;
 				await expectChange({ emailSource: 'manual', ...fields }, input, chosen);
