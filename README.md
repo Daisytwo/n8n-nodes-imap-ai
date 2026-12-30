@@ -4,7 +4,7 @@
 
 Search a mailbox, pass selected attachments to another node, or let an AI assistant read a short message preview. This self-hosted n8n package contains **IMAP (AI)** with 36 operations and **IMAP AI Trigger** with six event types.
 
-**Installation** · For version **1.4.0**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
+**Installation** · For version **1.4.1**, enter [n8n-nodes-imap-agent](https://www.npmjs.com/package/n8n-nodes-imap-agent) under **Settings → Community Nodes** in n8n. The GitHub repository is called `n8n-nodes-imap-ai`. If you already use version 0.4.0, read the [upgrade notes](#upgrading-from-npm-040) first.
 
 n8n has announced that it will only install unverified community packages on request. This package is one of them. Set the environment variable `N8N_UNVERIFIED_PACKAGES_ENABLED=true` so that installing and updating it keeps working.
 
@@ -165,7 +165,7 @@ The original message stays unchanged and is not marked as answered, because noth
 
 Separate executions can run in parallel. Make steps such as creating a folder safe to repeat, and limit concurrency in n8n if a backlog could start many at once.
 
-A message above the credential's size limit arrives with its metadata, `contentSkipped: true` and `skipReason: "sizeLimitExceeded"`. The headers are included nevertheless if you selected them. If a message cannot be loaded or evaluated five times in a row, it arrives after about a minute with `skipReason: "unreadable"` so that later messages are not held back. Before loading it for the last time, the trigger checks with another message of the folder whether the server delivers anything at all. So it skips nothing during a general outage. If the folder contains no other readable message, the trigger keeps trying to load it. It processes the message as soon as it becomes readable, even if no new mail arrives. If it stays unreadable, the trigger waits for another readable message before skipping its content. If there is a filter and even the sender and subject are missing, it only appears in the log. `skipReason: "removed"` means that the message had already been moved or deleted. Check `{{ $json.contentSkipped === true }}` before processing content.
+A message above the credential's size limit arrives with its metadata, `contentSkipped: true` and `skipReason: "sizeLimitExceeded"`. The headers are included nevertheless if you selected them. If a message cannot be loaded or evaluated five times in a row, it arrives after about a minute with `skipReason: "unreadable"` so that later messages are not held back. Before loading it for the last time, the trigger checks with another message of the folder whether the server delivers anything at all. So it skips nothing during a general outage. If the folder contains no other readable message, the trigger keeps trying to load it. It processes the message as soon as it becomes readable, even if no new mail arrives. If it stays unreadable, the trigger waits for another readable message before skipping its content. If there is a filter and even the sender and subject are missing, it only appears in the log. **New Unread Email** then asks for the read status alone and skips messages that were read. If the status stays unknown for about another minute, the message only appears in the log as well. `skipReason: "removed"` means that the message had already been moved or deleted. Check `{{ $json.contentSkipped === true }}` before processing content.
 
 IDLE wakes the watcher on changes and the periodic check catches missed notifications. Polling uses only the configured interval. Transient failures reconnect with backoff.
 
@@ -187,7 +187,7 @@ The example workflows are inactive. Document upload is also disabled. The red cr
 
 ## Calendar approval workflow
 
-Install `n8n-nodes-imap-agent@1.4.0` and [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0) in the same self-hosted n8n test instance and restart n8n.
+Install `n8n-nodes-imap-agent@1.4.1` and [CalDAV Pro **4.2.0**](https://www.npmjs.com/package/n8n-nodes-caldav-pro/v/4.2.0) in the same self-hosted n8n test instance and restart n8n.
 
 1. Import [calendar.json](examples/calendar.json). Choose read-only IMAP credentials on the trigger and calendar reader. Use a test folder and a message arriving after activation.
 2. Select the same writable target calendar and credentials on both CalDAV nodes. Enable **Dry Run** on **Apply Approved Change** to rehearse with no writes, then disable it when ready. Set the workflow time zone for all-day and floating dates.

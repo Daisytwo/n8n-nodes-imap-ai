@@ -5,6 +5,7 @@ import { ImapTrigger } from '../nodes/Imap/ImapTrigger.node';
 
 type Mail = {
 	raw?: string;
+	flags?: string[] | null;
 	size?: number;
 	structure?: object;
 	/** What the server cannot deliver. */
@@ -91,7 +92,7 @@ vi.mock('imapflow', async () => {
 					if (mail.broken === kind || server.down) throw failure();
 					yield {
 						uid,
-						flags: new Set(),
+						flags: mail.flags === null ? undefined : new Set(mail.flags),
 						size: mail.size ?? mail.raw.length,
 						envelope: {
 							subject: mail.subject ?? 'Mail ' + uid,
@@ -102,13 +103,18 @@ vi.mock('imapflow', async () => {
 					};
 				}
 			}
-			async fetchOne(range: string, { source }: any, { uid: byUid }: any = {}) {
+			async fetchOne(range: string, { source, flags }: any, { uid: byUid }: any = {}) {
 				const all = [...server.mails.keys()];
 				const uid = byUid ? Number(range) : all[Number(range) - 1];
 				const mail = server.mails.get(uid);
 				if (!mail) return false;
 				server.requests.push((source ? 'start ' : 'number ') + uid);
 				if (source && (mail.broken || server.down)) throw failure();
+				if (flags) {
+					server.requests.push('flags ' + uid);
+					if (mail.flags === null) throw failure();
+					return { uid, flags: new Set(mail.flags) };
+				}
 				return { uid, seq: all.indexOf(uid) + 1, source: source && Buffer.from(mail.raw) };
 			}
 			async download(id: string) {
@@ -262,6 +268,46 @@ describe('a message that the server cannot deliver', () => {
 			{ uid: 1, subject: 'Mail 1', ...skipped },
 			{ uid: 2, textPlain: 'Text 2' },
 		]);
+		await t.stop();
+	});
+	it.each([
+		['read', ['\\Seen']],
+		['unread', ['\\Flagged']],
+		['unknown', null],
+	] as const)(
+		'checks the %s status even when the envelope cannot be read',
+		async (status, flags) => {
+			vi.useFakeTimers();
+			arrive(1, { broken: 'envelope', flags: flags && [...flags] });
+			arrive(2);
+			const t = await start({ event: 'unread' }, after(0, key('unread')));
+			try {
+				await minutes(5);
+				expect(uids(t).sort()).toEqual(status === 'unread' ? [1, 2] : [2]);
+				if (status === 'unread')
+					expect(t.json()).toContainEqual(expect.objectContaining({ uid: 1, flags, ...skipped }));
+				if (status === 'unknown')
+					expect(t.ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining('skipped UID 1'));
+				expect(t.state[key('unread')].last).toBe(2);
+				const asked = server.requests.filter((r) => r.startsWith('flags '));
+				// One answer is enough, and without any the trigger does not ask forever.
+				expect(asked).toEqual(Array(flags ? 1 : 5).fill('flags 1'));
+			} finally {
+				await t.stop();
+			}
+		},
+	);
+	it('is not lost if its status can be read again after a short failure', async () => {
+		vi.useFakeTimers();
+		arrive(1, { broken: 'envelope', flags: null });
+		arrive(2);
+		const t = await start({ event: 'unread' }, after(0, key('unread')));
+		while (!server.requests.includes('flags 1')) await vi.advanceTimersByTimeAsync(1000);
+		expect(uids(t)).toEqual([]);
+		arrive(1, { broken: 'envelope', flags: [] });
+		await minutes(2);
+		expect(t.json().find((x: any) => x.uid === 1)).toMatchObject({ flags: [], ...skipped });
+		expect(uids(t).sort()).toEqual([1, 2]);
 		await t.stop();
 	});
 	it('is only logged if nobody can check it against a filter', async () => {
