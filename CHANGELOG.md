@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0
+## 1.5.0 — 2026-12-30
 
 New nodes use node version 4, new triggers still version 3. Saved nodes of versions 1 to 3 keep their fields and their output. The [README](README.md#node-versions) compares the versions.
 
@@ -8,7 +8,7 @@ New nodes use node version 4, new triggers still version 3. Saved nodes of versi
 
 - **With the new default, a change can no longer hit an email in another folder.** Mailbox, UID and UIDVALIDITY now belong together, because the same UID exists in every folder and some servers give several folders the same UIDVALIDITY. Before, Move and other operations changed another email without an error if only the UID was taken from a search and the mailbox stayed on INBOX.
 - **Use Email from Previous Step** is the default of all operations on given emails: Move, Copy, Archive, Restore, Move to Trash, Delete Permanently, all flags, reply drafts and both bulk operations, and also reading, downloads and invitations. If a detail is missing in any input item, the node stops before the first change.
-- **Enter Manually** is still possible, also with expressions. No field has a default anymore, and changes require all three. The node also stops if UID and UIDVALIDITY belong to the input item but the mailbox does not. If the input does not name this email, only the optional field **Message ID** reveals a wrong folder with the same numbers.
+- **Enter Manually** is still possible, also with expressions. No field has a default anymore, and changes require all three. If they name the email of the input item, its mailbox and Message-ID have to fit as well. Otherwise, only the optional field **Message ID** reveals a wrong folder or account with the same numbers.
 - A Message-ID in the input is compared with the email on the server, which also reveals a wrong account. All reading operations now return it, even in the short preview.
 - **Bulk Move** and **Bulk Mark Read** take all emails of the input, also from several folders, and check all folders before the first change.
 - The output of a change names the email where it is now, so that the next step continues with the same one.

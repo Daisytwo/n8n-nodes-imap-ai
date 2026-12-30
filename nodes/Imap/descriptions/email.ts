@@ -99,7 +99,7 @@ export const whichEmail: INodeProperties[] = [
 		field('messageId', 'Message ID', {
 			displayOptions,
 			description:
-				'Optional. The node stops if the email has a different Message-ID. This reveals a wrong mailbox even if both numbers fit.',
+				'Optional, but recommended. The node stops if the email has a different Message-ID. This reveals a wrong mailbox or account even if both numbers fit.',
 		}),
 	),
 ];

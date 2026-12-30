@@ -440,10 +440,13 @@ try {
 			/but the mailbox is "Twin B"/,
 		);
 		// Another account can have the same folder with the same numbers.
-		await assert.rejects(
-			() => step(operation, [{ ...a1, messageId: '<other@example.org>' }], params),
-			/another email than the chosen one/,
-		);
+		const elsewhere = [{ ...a1, messageId: '<other@example.org>' }];
+		const byHand = { ...wrongFolder, mailbox: a1.mailbox };
+		for (const choice of [{}, byHand])
+			await assert.rejects(
+				() => step(operation, elsewhere, { ...choice, ...params }),
+				/another email than the chosen one/,
+			);
 	}
 	const [flagged] = await step('flag', [a1], { flag: '\\Flagged' });
 	assert.ok(flagged.flags.includes('\\Flagged'));

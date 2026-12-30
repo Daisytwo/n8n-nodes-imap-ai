@@ -127,20 +127,20 @@ function fromFields(
 	const messageId = bulk ? undefined : param('messageId');
 	const refs = list.map((uid) => complete(values, uid, messageId));
 
-	// Folders can share UID and UIDVALIDITY. Taking both from the input but not its folder would
-	// then hit another email without any error from the server.
+	// Folders and even accounts can share UID and UIDVALIDITY. If both come from the input, whatever
+	// else it knows about this email has to fit, or the server would change another one without error.
 	const item = ctx.getInputData()[i]?.json ?? {};
-	const [{ mailbox, uidValidity }] = refs;
-	if (
-		!missing(item).length &&
-		list.some((uid) => String(uid) === String(item.uid)) &&
-		uidValidity === String(item.uidValidity) &&
-		folderPath(String(item.mailbox)) !== mailbox
-	)
+	const same = refs.find(({ uid }) => String(uid) === String(item.uid));
+	if (!same || missing(item).length || same.uidValidity !== String(item.uidValidity)) return refs;
+	const known = typeof item.messageId === 'string' ? item.messageId : '';
+	// With another Message-ID, somebody chose another email. The server has to confirm it later.
+	if (same.messageId && plainId(known) && plainId(same.messageId) !== plainId(known)) return refs;
+	if (folderPath(String(item.mailbox)) !== same.mailbox)
 		throw new EmailRefError(
-			`UID and UIDVALIDITY belong to the input email in "${String(item.mailbox)}", but the mailbox is "${mailbox}".${unchanged}`,
-			'Another email can have the same numbers in another folder. Take the mailbox from the same email, or select "Use Email from Previous Step".',
+			`UID and UIDVALIDITY belong to the input email in "${String(item.mailbox)}", but the mailbox is "${same.mailbox}".${unchanged}`,
+			'Another email can have the same numbers in another folder. Take the mailbox from the same email, or select "Use Email from Previous Step". To choose the other one, enter its Message-ID as well.',
 		);
+	same.messageId ||= known;
 	return refs;
 }
 

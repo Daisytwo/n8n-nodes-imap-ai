@@ -325,6 +325,55 @@ describe('the email that a node of version 4 changes', () => {
 			expect(server.commands.length).toBeGreaterThan(0);
 		},
 	);
+	it.each(changing)(
+		'%s by hand notices another account if the input names the same email',
+		async (operation) => {
+			const before = snapshot();
+			// The account has the same folder with the same numbers, but the input knows another ID.
+			const elsewhere = { ...bill, messageId: '<elsewhere@example.org>' };
+			const { message } = await failure(run(operation, byHand(operation), [elsewhere]));
+			expect(message).toBe('UID 1 in "Bills" is another email than the chosen one.');
+			expect(server.commands).toEqual([]);
+			expect(snapshot()).toEqual(before);
+		},
+	);
+	it('compares the Message-ID of the input only with the same email of a list', async () => {
+		const params = byHand('bulkMarkRead', { uids: '2,1,3' });
+		const elsewhere = { ...bill, messageId: '<elsewhere@example.org>' };
+		const { message } = await failure(run('bulkMarkRead', params, [elsewhere]));
+		expect(message).toBe('UID 1 in "Bills" is another email than the chosen one.');
+		expect(server.commands).toEqual([]);
+		expect(await run('bulkMarkRead', params, [bill])).toHaveLength(3);
+	});
+	it('prefers an entered Message-ID to the one of the input', async () => {
+		const elsewhere = { ...bill, messageId: '<elsewhere@example.org>' };
+		const markRead = (messageId: string, input: IDataObject) =>
+			run('markRead', byHand('markRead', { messageId }), [input]);
+		expect((await markRead('<bill1>', elsewhere))[0].json).toMatchObject(bill);
+		await markRead('bill1', bill);
+		expect((await failure(markRead('<x>', bill))).message).toMatch(/another email than the chosen/);
+		expect(server.commands).toEqual(['add Bills 1', 'add Bills 1']);
+	});
+	it('can choose another email than the input by hand', async () => {
+		const markRead = (values: INodeParameters, input: IDataObject = bill) =>
+			run('markRead', byHand('markRead', values), [input]);
+		await markRead({ uid: '2' });
+		await markRead({}, { ...other, uid: 2 });
+		// Its numbers are those of the input, so the Message-ID has to tell them apart.
+		const [item] = await markRead({ mailbox: 'Private', messageId: other.messageId });
+		expect(item.json).toMatchObject(other);
+		expect(server.commands).toEqual(['add Bills 2', 'add Bills 1', 'add Private 1']);
+	});
+	it('notices a wrong folder by hand even if it holds a copy of the same email', async () => {
+		server.folders.Private.mails.set(1, { id: 'bill1', flags: [] });
+		for (const messageId of ['', bill.messageId]) {
+			const params = byHand('delete', { mailbox: 'Private', messageId });
+			const { message, description } = await failure(run('delete', params, [bill]));
+			expect(message).toMatch(/input email in "Bills", but the mailbox is "Private"/);
+			expect(description).toMatch(/enter its Message-ID/);
+		}
+		expect(server.commands).toEqual([]);
+	});
 	it('accepts a Message-ID that server and parser report differently', async () => {
 		const mail = server.folders.Bills.mails.get(1);
 		mail.header = 'Message-ID: <first@example.org>\r\nmessage-id:\r\n <second@example.org>\r\n\r\n';
@@ -344,6 +393,53 @@ describe('the email that a node of version 4 changes', () => {
 			expect(await attempt(operation, { allowedFolders: 'INBOX\nDone' })).toMatch(/permitted/);
 		expect(await attempt('trash', { profile: 'assistant' })).toMatch(/Full Access/);
 		expect(server.commands).toEqual([]);
+	});
+});
+
+describe('every combination of input and fields', () => {
+	// Both folders use the same numbers. The Message-ID of an email consists of its folder and UID.
+	const ids = ['', '<Bills1>', '<Bills2>', '<Private1>', '<elsewhere>'];
+	const emails = ['Bills', 'Private', ''].flatMap((mailbox) =>
+		[1, 2, ''].flatMap((uid) =>
+			['5', '6', ''].flatMap((uidValidity) =>
+				ids.map((messageId) => ({ mailbox, uid, uidValidity, messageId })),
+			),
+		),
+	);
+	type Named = (typeof emails)[number];
+	const complete = ({ mailbox, uid, uidValidity }: Named) => !!(mailbox && uid && uidValidity);
+	const exists = ({ mailbox, uid, uidValidity, messageId }: Named) =>
+		uidValidity === '5' && (!messageId || messageId === `<${mailbox}${uid}>`);
+	const expectChange = async (params: INodeParameters, input: Named, chosen: Named | null) => {
+		for (const path of ['Bills', 'Private'])
+			server.folders[path].mails = new Map([1, 2].map((n) => [n, { id: path + n, flags: [] }]));
+		server.commands.length = 0;
+		await run('markRead', params, [input]).catch(() => undefined);
+		const expected = chosen ? [`add ${chosen.mailbox} ${chosen.uid}`] : [];
+		expect({ params, input, commands: server.commands }).toEqual({
+			params,
+			input,
+			commands: expected,
+		});
+	};
+
+	it('changes the email of the input or nothing', async () => {
+		for (const input of emails)
+			await expectChange({}, input, complete(input) && exists(input) ? input : null);
+	});
+	it('changes the email of the fields, unless the input knows better', async () => {
+		for (const fields of emails.filter(complete))
+			for (const input of emails) {
+				const both = fields.messageId && input.messageId;
+				const same =
+					complete(input) &&
+					input.uid === fields.uid &&
+					input.uidValidity === fields.uidValidity &&
+					(!both || input.messageId === fields.messageId);
+				const fits = !same || (input.mailbox === fields.mailbox && exists(input));
+				const chosen = exists(fields) && fits ? fields : null;
+				await expectChange({ emailSource: 'manual', ...fields }, input, chosen);
+			}
 	});
 });
 
