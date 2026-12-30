@@ -9,6 +9,7 @@ import type {
 import type { ImapFlowOptions } from 'imapflow';
 import { ImapFlow } from '../vendor';
 import { isMissingFolder, LocalFailure } from './errors';
+import { localized } from './language';
 import { allowed, checkFolder, policy } from './policy';
 
 type Context = IExecuteFunctions | ITriggerFunctions | ILoadOptionsFunctions;
@@ -164,11 +165,17 @@ export async function folders(this: ILoadOptionsFunctions) {
 		await safeLogout(client);
 	}
 }
+/** The same for a folder that the server can tell. n8n marks an empty value as wrong unless listed. */
+export async function foldersOrAutomatic(this: ILoadOptionsFunctions) {
+	return [localized({ name: 'Automatic', value: '' }), ...(await folders.call(this))];
+}
 export async function flags(this: ILoadOptionsFunctions) {
 	const { client, permissions } = await open(this);
 	try {
+		// Without a mailbox field, the previous step decides about the folder. Any other one will do.
+		const usual = allowed(permissions, 'INBOX') ? 'INBOX' : permissions.folders[0];
 		const box = await client.mailboxOpen(
-			checkFolder(permissions, String(this.getCurrentNodeParameter('mailbox') || 'INBOX')),
+			checkFolder(permissions, String(this.getCurrentNodeParameter('mailbox') || usual)),
 			{ readOnly: true },
 		);
 		return [...new Set(['\\Flagged', '\\Seen', ...box.flags, ...(box.permanentFlags || [])])]
@@ -178,4 +185,7 @@ export async function flags(this: ILoadOptionsFunctions) {
 		await safeLogout(client);
 	}
 }
-export const methods = { loadOptions: { folders, flags }, credentialTest: { testImap } };
+export const methods = {
+	loadOptions: { folders, foldersOrAutomatic, flags },
+	credentialTest: { testImap },
+};

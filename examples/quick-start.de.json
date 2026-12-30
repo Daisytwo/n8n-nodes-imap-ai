@@ -1,0 +1,67 @@
+{
+  "name": "IMAP · Erste E-Mail lesen",
+  "nodes": [
+    {
+      "id": "765b2e79-3c68-4e2d-b2f1-dd9dce0d2b98",
+      "name": "Manuell starten",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        100,
+        90
+      ]
+    },
+    {
+      "id": "2225f608-d736-49ca-a6ae-8f3243079597",
+      "name": "Neueste E-Mail ansehen",
+      "type": "n8n-nodes-imap-agent.imap",
+      "typeVersion": 4,
+      "parameters": {
+        "account": "imapApi",
+        "resource": "email",
+        "operation": "getLatest",
+        "mailbox": "INBOX",
+        "output": "preview",
+        "options": {}
+      },
+      "position": [
+        385,
+        90
+      ]
+    },
+    {
+      "id": "7650c692-1cd3-4186-89f4-3850fb06fafb",
+      "name": "Kurzanleitung",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -200
+      ],
+      "parameters": {
+        "width": 610,
+        "height": 225,
+        "color": 5,
+        "content": "## Erste E-Mail lesen\n1. Öffne **Neueste E-Mail ansehen** und wähle deine IMAP-Zugangsdaten. Das Profil **Read Only** reicht aus.\n2. Starte den Workflow. Öffne danach die Ausgabe der IMAP-Node. Das Feld **preview** zeigt bis zu 500 Zeichen des Mailtexts.\n3. Keine Ausgabe? Prüfe, ob im gewählten Ordner eine Mail liegt.\n\nDie Vorschau entsteht in deinem n8n. Der Workflow sendet keine Daten an eine KI und ändert den Gelesen-Status nicht."
+      }
+    }
+  ],
+  "connections": {
+    "Manuell starten": {
+      "main": [
+        [
+          {
+            "node": "Neueste E-Mail ansehen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

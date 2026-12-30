@@ -66,6 +66,7 @@ const source =
 	'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:test1\r\nDTSTART:20270101T120000Z\r\nSUMMARY:Prüfung Straße\r\nLOCATION:Köln\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n';
 function invitation(op: string, charset?: string, bytes = Buffer.from(source, 'latin1')) {
 	const ctx = {
+		getNode: () => ({ typeVersion: 3 }),
 		getNodeParameter: () => -1,
 		helpers: { prepareBinaryData: async (data: Buffer) => ({ data }) },
 	};
@@ -73,7 +74,8 @@ function invitation(op: string, charset?: string, bytes = Buffer.from(source, 'l
 		fetchOne: async () => ({ bodyStructure: { type: 'text/calendar', parameters: { charset } } }),
 		download: async () => ({ content: Readable.from([bytes]) }),
 	};
-	return calendar(ctx as any, client as any, 'INBOX', 1, op, 0, new Budget(10000), 20);
+	const email = { mailbox: 'INBOX', uid: 1, uidValidity: '' };
+	return calendar(ctx as any, client as any, email, op, 0, new Budget(10000), 20);
 }
 it.each(['meetingDetails', 'prepareSync', 'extractInvitation'])(
 	'decodes ISO-8859-1 for %s',

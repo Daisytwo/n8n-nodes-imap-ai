@@ -66,7 +66,7 @@ it('allows grouping with read-only IMAP credentials and recognizes unnamed ICS p
 });
 const run = (limit: number) =>
 	calendar(
-		{ getNodeParameter: () => -1 } as any,
+		{ getNode: () => ({ typeVersion: 3 }), getNodeParameter: () => -1 } as any,
 		{
 			mailbox: { uidValidity: 78n },
 			fetchOne: async () => ({
@@ -77,8 +77,7 @@ const run = (limit: number) =>
 			}),
 			download: async () => ({ content: Readable.from([Buffer.from(text)]) }),
 		} as any,
-		'INBOX',
-		42,
+		{ mailbox: 'INBOX', uid: 42, uidValidity: '' },
 		'prepareSync',
 		0,
 		new Budget(100000),

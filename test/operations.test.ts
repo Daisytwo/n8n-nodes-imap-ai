@@ -31,7 +31,7 @@ it('checks implicit writes on read-only Get', async () => {
 	const p = { resource: 'email', operation: 'get', options: { markAsRead: true } };
 	await expect(
 		route(
-			{ getNodeParameter: (k) => p[k] } as any,
+			{ getNode: () => ({ typeVersion: 3 }), getNodeParameter: (k) => p[k] } as any,
 			{ client: {} as any, permissions: policy({}) },
 			0,
 		),

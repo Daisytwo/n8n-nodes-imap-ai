@@ -394,6 +394,80 @@ try {
 		() => run('delete', { uid: last, mailbox: 'Archive', confirmDelete: true }),
 		/exist/,
 	);
+
+	// Version 4 takes mailbox, UID and UIDVALIDITY together from the input.
+	const step = async (operation, inputs, params = {}) => {
+		const [items] = await node.execute.call({
+			...common,
+			getNode: () => ({ ...common.getNode(), typeVersion: 4 }),
+			getInputData: () => inputs.map((json) => ({ json })),
+			getNodeParameter: (name, _, d) => ({ resource: 'email', operation, ...params })[name] ?? d,
+			continueOnFail: () => false,
+		});
+		return items.map(({ json }) => json);
+	};
+	const inFolder = (mailbox) => step('search', [{}], { mailbox });
+	const subjects = async (mailbox) => (await inFolder(mailbox)).map((x) => x.subject).sort();
+	await run('create', [{ mailboxName: 'Twin A' }, { mailboxName: 'Twin B' }], 'mailbox');
+	for (const mailbox of ['Twin A', 'Twin B'])
+		for (const n of [1, 2]) await one('append', { mailbox, rawMessage: email(`${mailbox} ${n}`) });
+	const [a2, a1] = await inFolder('Twin A');
+	const [b2, b1] = await inFolder('Twin B');
+	assert.deepEqual([a1.uid, a2.uid], [b1.uid, b2.uid]);
+	console.log('UIDVALIDITY of two folders:', a1.uidValidity, b1.uidValidity);
+	const wrongFolder = {
+		emailSource: 'manual',
+		mailbox: 'Twin B',
+		uid: a1.uid,
+		uidValidity: a1.uidValidity,
+	};
+	for (const [operation, params] of [
+		['move', { targetFolder: 'Trash' }],
+		['copy', { targetFolder: 'Trash' }],
+		['archive', { targetFolder: 'Trash' }],
+		['trash', { targetFolder: 'Trash' }],
+		['delete', { confirmDelete: true }],
+		['flag', { flag: '\\Flagged' }],
+		['markRead', {}],
+		['replyDraft', { targetFolder: 'Drafts' }],
+		['bulkMove', { targetFolder: 'Trash', uids: a1.uid }],
+		['bulkMarkRead', { uids: a1.uid }],
+	]) {
+		const { uidValidity, ...incomplete } = a1;
+		await assert.rejects(() => step(operation, [a2, incomplete], params), /Missing: uidValidity/);
+		await assert.rejects(
+			() => step(operation, [a1], { ...wrongFolder, ...params }),
+			/but the mailbox is "Twin B"/,
+		);
+		// Another account can have the same folder with the same numbers.
+		const elsewhere = [{ ...a1, messageId: '<other@example.org>' }];
+		const byHand = { ...wrongFolder, mailbox: a1.mailbox };
+		for (const choice of [{}, byHand])
+			await assert.rejects(
+				() => step(operation, elsewhere, { ...choice, ...params }),
+				/another email than the chosen one/,
+			);
+	}
+	const [flagged] = await step('flag', [a1], { flag: '\\Flagged' });
+	assert.ok(flagged.flags.includes('\\Flagged'));
+	const moved4 = await step('bulkMove', [b2, a1], { targetFolder: 'Archive' });
+	assert.deepEqual(await subjects('Twin A'), ['Twin A 2']);
+	assert.deepEqual(await subjects('Twin B'), ['Twin B 1']);
+	if (moved4.every((x) => x.uid)) {
+		const read4 = await step('bulkMarkRead', moved4);
+		assert.ok(read4.every((x) => x.mailbox === 'Archive' && x.flags.includes('\\Seen')));
+		await step('delete', read4, { confirmDelete: true });
+		assert.ok(!(await subjects('Archive')).some((x) => x.startsWith('Twin')));
+	}
+	for (const [output, field] of [
+		['preview', 'preview'],
+		['details', 'size'],
+		['text', 'textPlain'],
+		['full', 'headers'],
+	])
+		assert.ok((await step('get', [a2], { output }))[0][field], output);
+	console.log('Version 4 passed');
+
 	const emitted = [];
 	const state = {};
 	const start = async (mode) =>

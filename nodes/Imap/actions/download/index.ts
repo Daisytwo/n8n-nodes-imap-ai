@@ -1,5 +1,6 @@
 import type { ImapFlow } from 'imapflow';
 import type { IExecuteFunctions, INodeExecutionData, IBinaryKeyData } from 'n8n-workflow';
+import { confirmMessageId, namesEmails, type EmailRef } from '../../helpers/email';
 import { missingMessage } from '../../helpers/errors';
 import { parts, matching, Budget } from '../../helpers/parts';
 import { buffer } from 'node:stream/consumers';
@@ -9,23 +10,25 @@ import { jsonSafe } from '../../helpers/policy';
 export async function download(
 	ctx: IExecuteFunctions,
 	client: ImapFlow,
-	mailbox: string,
-	uid: number,
+	email: EmailRef,
 	op: string,
 	index: number,
 	budget: Budget,
 ): Promise<INodeExecutionData> {
+	const { mailbox, uid } = email;
 	const message = await client.fetchOne(
 		String(uid),
 		{ uid: true, envelope: true, bodyStructure: true, size: true },
 		{ uid: true },
 	);
 	if (!message) throw missingMessage(uid, mailbox);
+	await confirmMessageId(client, email, message.envelope?.messageId);
 	const subject = message.envelope?.subject;
 	const base = {
 		mailbox,
 		uid,
 		uidValidity: client.mailbox && String(client.mailbox.uidValidity),
+		...(namesEmails(ctx) ? { messageId: message.envelope?.messageId } : {}),
 		subject,
 		from: message.envelope?.from,
 	};

@@ -1,93 +1,9 @@
-import type { INodeProperties, INodePropertyOptions } from 'n8n-workflow';
+import type { INodeProperties } from 'n8n-workflow';
+import { bulkOps, emailOps } from '../helpers/email';
 import { sequenceOps } from '../helpers/uidSequence';
+import { messageResources, separate, together, whichEmail } from './email';
+import { collection, field, lookup, num, operations, show, toggle } from './fields';
 
-function field(
-	name: string,
-	displayName: string,
-	extra: Partial<INodeProperties> = {},
-): INodeProperties {
-	return { displayName, name, type: 'string', default: '', ...extra };
-}
-function toggle(name: string, label: string, description: string) {
-	return field(name, label, {
-		type: 'boolean',
-		default: false,
-		description: 'Whether to ' + description,
-	});
-}
-function num(name: string, label: string, value: number, minValue = 1) {
-	return field(name, label, { type: 'number', typeOptions: { minValue }, default: value });
-}
-function collection(name: string, title: string, options: INodeProperties[]) {
-	return field(name, title, {
-		type: 'collection',
-		placeholder: 'Add ' + title,
-		default: {},
-		options: options.sort((a, b) => a.displayName.localeCompare(b.displayName)),
-	});
-}
-function show(resource: string[], operation?: string[]) {
-	return { show: { resource, ...(operation ? { operation } : {}) } };
-}
-function operations(resource: string, initial: string, ops: Record<string, [string, string]>) {
-	const options: INodePropertyOptions[] = Object.entries(ops)
-		.map(([value, [name, description]]) => ({ value, name, description, action: description }))
-		.sort((a, b) => a.name.localeCompare(b.name));
-	return field('operation', 'Operation', {
-		type: 'options',
-		noDataExpression: true,
-		displayOptions: show([resource]),
-		default: initial,
-		options,
-	});
-}
-function lookup(
-	name: string,
-	label: string,
-	defaultValue: string,
-	resource: string[],
-	operation?: string[],
-	optional = false,
-): INodeProperties {
-	return field(name, label + ' Name or ID', {
-		type: 'options',
-		typeOptions: {
-			loadOptionsMethod: name === 'flag' ? 'flags' : 'folders',
-			...(name === 'flag' ? { loadOptionsDependsOn: ['mailbox'] } : {}),
-		},
-		default: defaultValue,
-		required: !optional,
-		displayOptions: show(resource, operation),
-		description:
-			(optional ? 'Leave empty to use the server special-use folder. ' : '') +
-			'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
-	});
-}
-const uidOps = [
-	'get',
-	'replyDraft',
-	'getThread',
-	'move',
-	'copy',
-	'delete',
-	'markRead',
-	'markUnread',
-	'flag',
-	'unflag',
-	'archive',
-	'trash',
-	'restore',
-	'downloadAttachments',
-	'downloadEml',
-	'listAttachments',
-	'prepareSync',
-	'extractInvitation',
-	'extractIcs',
-	'meetingDetails',
-	'detectUpdate',
-	'detectCancellation',
-];
-const messageResources = ['email', 'download', 'calendar'];
 const textLinks = field('textLinks', 'Links in HTML Text', {
 	type: 'options',
 	default: 'all',
@@ -143,18 +59,78 @@ const headerInfo = [
 		'return the unsubscribe link and address of a newsletter. They are never opened.',
 	),
 ];
-const readOptions = [
-	field('format', 'Output Format', {
+const results = {
+	preview:
+		'Sender, subject, file list and the beginning of the text. Created locally, no AI service required.',
+	details: 'Sender, recipients, subject, date, flags and file list, without the text',
+	full: 'Details, text, headers and all attached files as binary data',
+	raw: 'The unchanged original as one EML file, with its details',
+};
+/** Up to version 3, one of the options. Together with Include Body, it decides about the text. */
+const format = field('format', 'Output Format', {
+	type: 'options',
+	default: 'standard',
+	options: [
+		{ name: 'Full', value: 'full', description: results.full },
+		{ name: 'Metadata Only', value: 'metadata', description: results.details },
+		{ name: 'Raw EML', value: 'raw', description: results.raw },
+		{ name: 'Short Preview (AI Compact)', value: 'compact', description: results.preview },
+		{
+			name: 'Standard',
+			value: 'standard',
+			description:
+				'Details. Get also returns the text, the other operations only with Include Body.',
+		},
+	],
+});
+/** From version 4 on, a single visible choice. */
+const output = (operation: string[], initial: string) =>
+	field('output', 'Output', {
 		type: 'options',
-		default: 'standard',
+		default: initial,
 		options: [
-			{ name: 'AI Compact', value: 'compact' },
-			{ name: 'Full', value: 'full' },
-			{ name: 'Metadata Only', value: 'metadata' },
-			{ name: 'Raw EML', value: 'raw' },
-			{ name: 'Standard', value: 'standard' },
+			{ name: 'Short Preview', value: 'preview', description: results.preview },
+			{ name: 'Details Only', value: 'details', description: results.details },
+			{
+				name: 'Details and Text',
+				value: 'text',
+				description: 'Details with the complete text and HTML. Files are only listed.',
+			},
+			{ name: 'Everything with Files', value: 'full', description: results.full },
+			{ name: 'Original Message (EML)', value: 'raw', description: results.raw },
 		],
-	}),
+		description: 'What to return for each email',
+		displayOptions: show(['email'], operation, together),
+	});
+/** The outputs that an option changes. With any other output, it would have no effect. */
+const effects: Record<string, string[]> = {
+	includeHeaders: ['details', 'text'],
+	embedImages: ['text', 'full'],
+	textLinks: ['preview', 'text', 'full'],
+	stripHtml: ['text', 'full'],
+	stripSignature: ['preview', 'text', 'full'],
+	stripQuotes: ['preview', 'text', 'full'],
+	maxTextLength: ['preview', 'text', 'full'],
+	includeBody: ['text'],
+	includeAttachments: ['text'],
+};
+const otherFormats = { preview: 'compact', details: 'metadata', full: 'full', raw: 'raw' };
+/** Offer options only where they do something. */
+function effective(options: INodeProperties[], version: number[]) {
+	return options.map((option): INodeProperties => {
+		const outputs = effects[option.name];
+		if (!outputs) return option;
+		const useless = Object.entries(otherFormats).filter(([name]) => !outputs.includes(name));
+		return {
+			...option,
+			displayOptions:
+				version === together
+					? { show: { '/output': outputs } }
+					: { hide: { format: useless.map(([, name]) => name) } },
+		};
+	});
+}
+const readOptions = [
 	includeHeaders,
 	...headerInfo,
 	embedImages,
@@ -162,8 +138,13 @@ const readOptions = [
 	toggle('stripHtml', 'Remove HTML', 'omit the HTML version'),
 	toggle('stripSignature', 'Remove Signature', 'cut the text at a standard signature separator'),
 	toggle('stripQuotes', 'Remove Quotes', 'remove quoted replies from the text'),
-	num('maxTextLength', 'Maximum Text Length', 500),
+	{
+		...num('maxTextLength', 'Maximum Text Length', 500),
+		description: 'Number of characters after which the text is cut',
+	},
 ];
+const allFiles =
+	'The result still lists all of their files. To get only some, use Download Attachments.';
 const searchFields = [
 	field('from', 'From'),
 	field('to', 'To'),
@@ -171,17 +152,22 @@ const searchFields = [
 	field('subject', 'Subject'),
 	field('body', 'Body'),
 	field('text', 'Text (Header and Body)'),
-	toggle('unseen', 'Only Unseen', 'match unread messages only'),
-	toggle('seen', 'Only Seen', 'match read messages only'),
+	toggle('unseen', 'Only Unread', 'only find emails that nobody has read yet'),
+	toggle('seen', 'Only Read', 'only find emails that were already read'),
 	toggle('flagged', 'Only Flagged', 'match starred messages only'),
 	toggle('answered', 'Only Answered', 'match answered messages only'),
 	toggle(
 		'hasAttachment',
 		'Has Attachment',
-		'require a matching MIME part, regardless of message size',
+		'only find emails with an attached file, regardless of their size',
 	),
-	field('filename', 'Attachment Filename Contains'),
-	field('mimeType', 'Attachment MIME Type', { placeholder: 'application/pdf or image/*' }),
+	field('filename', 'Attachment Filename Contains', {
+		description: 'Find emails that contain such a file. ' + allFiles,
+	}),
+	field('mimeType', 'Attachment MIME Type', {
+		placeholder: 'application/pdf or image/*',
+		description: 'Find emails that contain a file of this type. ' + allFiles,
+	}),
 	ignoreEmbedded,
 	field('since', 'Since (Inclusive)', { placeholder: 'YYYY-MM-DD' }),
 	field('before', 'Before (Exclusive)', { placeholder: 'YYYY-MM-DD' }),
@@ -222,8 +208,15 @@ const paging = [
 const includeBody = toggle(
 	'includeBody',
 	'Include Body',
-	'include the message body in standard output',
+	'return the text of each email. Without it, the standard output only has details.',
 );
+const includeAttachments = toggle(
+	'includeAttachments',
+	'Include Attachments',
+	'return the attached files as binary data',
+);
+const markAsRead = toggle('markAsRead', 'Mark as Read', 'mark this email as read after fetching');
+const uidDescription = 'Use uid from Search or the trigger, together with its mailbox';
 export const properties: INodeProperties[] = [
 	field('resource', 'Resource', {
 		type: 'options',
@@ -239,13 +232,13 @@ export const properties: INodeProperties[] = [
 	operations('email', 'search', {
 		append: ['Append', 'Append a raw RFC822 message'],
 		archive: ['Archive', 'Move a message to the archive'],
-		bulkMove: ['Bulk Move', 'Move multiple UIDs to one folder'],
-		bulkMarkRead: ['Bulk Mark Read', 'Mark multiple UIDs as read'],
+		bulkMove: ['Bulk Move', 'Move several emails at once'],
+		bulkMarkRead: ['Bulk Mark Read', 'Mark several emails as read at once'],
 		copy: ['Copy', 'Copy an email to another folder'],
 		count: ['Count', 'Count matching messages without downloading bodies'],
 		delete: ['Delete Permanently', 'Permanently remove a message from this mailbox'],
 		flag: ['Flag', 'Add a flag or keyword'],
-		get: ['Get', 'Read one message by UID'],
+		get: ['Get', 'Read one email'],
 		getLatest: ['Get Latest', 'Get the newest matching message'],
 		getThread: ['Get Thread', 'Find related messages using reply headers'],
 		markRead: ['Mark Read', 'Mark an email as read'],
@@ -268,8 +261,8 @@ export const properties: INodeProperties[] = [
 		testConnection: ['Test Connection', 'Check IMAP connectivity'],
 	}),
 	operations('download', 'downloadAttachments', {
-		listAttachments: ['List Attachments', 'List metadata without downloading files'],
-		downloadAttachments: ['Download Attachments', 'Download matching parts as binary data'],
+		listAttachments: ['List Attachments', 'List files without downloading them'],
+		downloadAttachments: ['Download Attachments', 'Download all or only matching files'],
 		downloadEml: ['Download EML', 'Download the original message as an EML file'],
 	}),
 	operations('calendar', 'meetingDetails', {
@@ -286,46 +279,65 @@ export const properties: INodeProperties[] = [
 		detectUpdate: ['Detect Meeting Update', 'Check for a newer meeting sequence'],
 		detectCancellation: ['Detect Meeting Cancellation', 'Check cancellation method and status'],
 	}),
+	...whichEmail,
 	{
-		...lookup('mailbox', 'Mailbox', 'INBOX', messageResources),
-		displayOptions: { ...show(messageResources), hide: { operation: ['saveDraft'] } },
+		...lookup('mailbox', 'Mailbox', 'INBOX', show(messageResources, undefined, separate)),
+		displayOptions: {
+			...show(messageResources, undefined, separate),
+			hide: { operation: ['saveDraft'] },
+		},
 	},
-	lookup('mailboxName', 'Mailbox', 'INBOX', ['mailbox'], ['delete', 'rename', 'status', 'quota']),
+	lookup(
+		'mailbox',
+		'Mailbox',
+		'INBOX',
+		show(['email'], ['search', 'getLatest', 'count', 'append'], together),
+	),
+	lookup(
+		'mailboxName',
+		'Mailbox',
+		'INBOX',
+		show(['mailbox'], ['delete', 'rename', 'status', 'quota']),
+	),
 	field('mailboxName', 'Mailbox Name', {
 		required: true,
 		displayOptions: show(['mailbox'], ['create']),
 	}),
 	field('newName', 'New Name', { required: true, displayOptions: show(['mailbox'], ['rename']) }),
 	{
-		...num('uid', 'UID', 0),
+		...num('uid', 'Email UID', 0),
 		required: true,
 		displayOptions: show(
 			messageResources,
-			uidOps.filter((op) => !sequenceOps.includes(op)),
+			emailOps.filter((op) => !sequenceOps.includes(op)),
+			separate,
 		),
-		description: 'Message UID from Search in the selected folder',
+		description: uidDescription,
 	},
 	{
-		...num('uid', 'UID', 0),
+		...num('uid', 'Email UID', 0),
 		required: true,
-		displayOptions: { show: { resource: ['email'], operation: sequenceOps, '@version': [2, 3] } },
+		displayOptions: show(['email'], sequenceOps, [2, 3]),
+		description: uidDescription,
 	},
-	field('uids', 'UIDs', {
+	field('uids', 'Email UIDs', {
 		required: true,
 		placeholder: '41,42,50:60',
-		displayOptions: { show: { resource: ['email'], operation: sequenceOps, '@version': [1] } },
+		displayOptions: show(['email'], sequenceOps, [1]),
 		description: 'One UID, a comma-separated list or an ascending IMAP UID range',
 	}),
 	field('uidValidity', 'Expected UIDVALIDITY', {
-		displayOptions: show(messageResources, [...uidOps, 'bulkMove', 'bulkMarkRead']),
-		description: 'Optional folder generation from Search. Reject stale UIDs if it changed.',
+		displayOptions: show(messageResources, [...emailOps, ...bulkOps], separate),
+		description:
+			'Use uidValidity of the same email to avoid acting on a different one. Leave empty to skip this check.',
 	}),
-	field('uids', 'UIDs', {
+	field('uids', 'Email UIDs', {
 		required: true,
 		placeholder: '41,42,43',
-		displayOptions: show(['email'], ['bulkMove', 'bulkMarkRead']),
+		displayOptions: show(['email'], bulkOps, separate),
+		description: 'Several uid values of the same mailbox, separated by commas',
 	}),
-	lookup('targetFolder', 'Target Folder', '', ['email'], ['move', 'copy', 'bulkMove']),
+	lookup('targetFolder', 'Target Folder', '', show(['email'], ['move', 'copy', 'bulkMove'])),
 	{
 		...toggle(
 			'createFolder',
@@ -334,16 +346,22 @@ export const properties: INodeProperties[] = [
 		),
 		displayOptions: show(['email'], ['move', 'copy', 'bulkMove']),
 	},
-	lookup('targetFolder', 'Restore Folder', 'INBOX', ['email'], ['restore']),
-	lookup(
-		'targetFolder',
-		'Special Folder',
-		'',
-		['email'],
-		['archive', 'trash', 'saveDraft', 'replyDraft'],
-		true,
+	lookup('targetFolder', 'Restore Folder', 'INBOX', show(['email'], ['restore'])),
+	...Object.entries({
+		archive: 'Archive Folder',
+		trash: 'Trash Folder',
+		saveDraft: 'Drafts Folder',
+		replyDraft: 'Drafts Folder',
+	}).map(([op, label]) =>
+		lookup(
+			'targetFolder',
+			label,
+			'',
+			show(['email'], [op]),
+			'Automatic uses the folder that the server provides for this.',
+		),
 	),
-	lookup('flag', 'Flag', '\\Flagged', ['email'], ['flag', 'unflag']),
+	lookup('flag', 'Flag', '\\Flagged', show(['email'], ['flag', 'unflag'])),
 	{
 		...toggle(
 			'confirmDelete',
@@ -357,33 +375,35 @@ export const properties: INodeProperties[] = [
 		...collection('searchFilters', 'Search Filters', searchFields),
 		displayOptions: show(['email'], ['search', 'count', 'getLatest']),
 	},
-	{
-		...collection('options', 'Options', [...readOptions, ...paging, includeBody, extraFolders]),
-		displayOptions: show(['email'], ['search']),
-	},
-	{
-		...collection('options', 'Options', [...readOptions, includeBody, extraFolders]),
-		displayOptions: show(['email'], ['getLatest']),
-	},
-	{
-		...collection('options', 'Options', [...readOptions, ...paging, includeBody, includeSent]),
-		displayOptions: show(['email'], ['getThread']),
-	},
+	output(['search', 'getLatest', 'getThread'], 'preview'),
+	output(['get'], 'text'),
+	...[separate, together].flatMap((version) =>
+		Object.entries({
+			search: [...paging, includeBody, extraFolders],
+			getLatest: [includeBody, extraFolders],
+			getThread: [...paging, includeBody, includeSent],
+			get: [includeAttachments, markAsRead],
+		}).map(([operation, more]) => {
+			// From version 4 on, Output includes these three.
+			const replaced = version === together ? ['includeBody', 'includeAttachments'] : [];
+			const options = [...readOptions, ...more].filter(({ name }) => !replaced.includes(name));
+			return {
+				...collection('options', 'Options', [
+					...(version === separate ? [format] : []),
+					...effective(options, version),
+				]),
+				displayOptions: show(['email'], [operation], version),
+			};
+		}),
+	),
 	{
 		...collection('options', 'Options', [extraFolders]),
 		displayOptions: show(['email'], ['count']),
 	},
 	{
-		...collection('options', 'Options', [
-			...readOptions,
-			toggle('includeAttachments', 'Include Attachments', 'return attachment binaries'),
-			toggle('markAsRead', 'Mark as Read', 'mark this message as read after fetching'),
-		]),
-		displayOptions: show(['email'], ['get']),
-	},
-	{
 		...collection('attachmentFilter', 'Attachment Filter', [
-			...searchFields.filter((x) => ['filename', 'mimeType'].includes(x.name)),
+			field('filename', 'Attachment Filename Contains'),
+			field('mimeType', 'Attachment MIME Type', { placeholder: 'application/pdf or image/*' }),
 			...[
 				ignoreEmbedded,
 				field('part', 'Part Number', {
@@ -391,13 +411,14 @@ export const properties: INodeProperties[] = [
 					description:
 						'Only these parts, as listed in the attachments of a message. Separate several with commas.',
 				}),
-			].map((x) => ({ ...x, displayOptions: { show: { '@version': [2, 3] } } })),
+			].map((x) => ({ ...x, displayOptions: { show: { '@version': [2, 3, 4] } } })),
 			{
 				...num('maxSizeMB', 'Max Size (MB)', 25, 0),
 				displayOptions: { show: { '@version': [1] } },
 				description: 'Skip larger attachments. Zero disables only this per-file filter.',
 			},
 		]),
+		description: 'Only use files that match everything you add. Leave empty for all files.',
 		displayOptions: show(['download'], ['downloadAttachments', 'listAttachments']),
 	},
 	{
@@ -535,20 +556,26 @@ export const triggerV2Filters: INodeProperties = {
 	displayOptions: { show: { '@version': [2, 3], event: ['attachment', 'new', 'unread'] } },
 };
 
+/** Events that report new emails. The others only have flags and UIDs. */
+const arrivals = ['attachment', 'changed', 'new', 'unread'];
 export const triggerV2Options = forVersion(
 	[2, 3],
 	[
 		collection('options', 'Options', [
-			toggle(
-				'includeBody',
-				'Include Body',
-				'return text, HTML, recipients and date of each new message',
-			),
-			includeHeaders,
-			...headerInfo,
-			embedImages,
+			...[
+				toggle(
+					'includeBody',
+					'Include Body',
+					'return text, HTML, recipients and date of each new email',
+				),
+				includeHeaders,
+				...headerInfo,
+			].map((option) => ({ ...option, displayOptions: { show: { '/event': arrivals } } })),
+			...[embedImages, textLinks].map((option) => ({
+				...option,
+				displayOptions: { show: { '/event': arrivals, includeBody: [true] } },
+			})),
 			{ ...ignoreEmbedded, displayOptions: { show: { '/event': ['attachment'] } } },
-			textLinks,
 			toggle(
 				'separateExecutions',
 				'One Execution per Item',
