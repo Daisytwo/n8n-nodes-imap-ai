@@ -11,6 +11,7 @@ const limit = 5;
 export class Attempts {
 	private readonly loading = new Map<number, number>();
 	private readonly evaluating = new Map<number, number>();
+	private readonly asking = new Map<number, number>();
 	private client?: ImapFlow;
 	private validity = '';
 	private single = false;
@@ -28,6 +29,7 @@ export class Attempts {
 	reset() {
 		this.loading.clear();
 		this.evaluating.clear();
+		this.asking.clear();
 		this.single = false;
 		this.unchecked = false;
 		this.turn = 0;
@@ -49,7 +51,7 @@ export class Attempts {
 	}
 	private failed(count: Map<number, number>, uid: number) {
 		count.set(uid, (count.get(uid) ?? 0) + 1);
-		this.solved ||= this.gaveUp(uid);
+		this.solved ||= count.get(uid) === limit;
 	}
 	/**
 	 * Whether the server delivers any other message. As long as it does not, a damaged message looks
@@ -73,10 +75,10 @@ export class Attempts {
 		return false;
 	}
 	/** Load messages from the server. */
-	async load<T>(uids: number[], work: () => Promise<T>): Promise<T> {
+	async load<T>(uids: number[], work: () => Promise<T>, count = this.loading): Promise<T> {
 		const { client } = this;
 		const [uid] = uids;
-		const last = uids.length === 1 && this.loading.get(uid) === limit - 1;
+		const last = uids.length === 1 && count.get(uid) === limit - 1;
 		// A message is only given up while others can be read. This is checked first, because a
 		// failed attempt can close the connection. The attempt itself never depends on the result.
 		let works = true;
@@ -87,14 +89,19 @@ export class Attempts {
 		}
 		try {
 			const result = await work();
-			this.loading.delete(uid);
+			count.delete(uid);
 			return result;
 		} catch (error) {
 			this.single = true;
 			if (!works) throw new LocalFailure('A message could not be loaded, and no other one either.');
-			if (uids.length === 1) this.failed(this.loading, uid);
+			if (uids.length === 1) this.failed(count, uid);
 			throw error;
 		}
+	}
+	/** Load something else about a message that was given up, or undefined if that fails as often. */
+	async ask<T>(uid: number, work: () => Promise<T>): Promise<T | undefined> {
+		if ((this.asking.get(uid) ?? 0) >= limit) return undefined;
+		return await this.load([uid], work, this.asking);
 	}
 	/** Evaluate a message that the server delivered. */
 	async evaluate<T>(uid: number, work: () => Promise<T>): Promise<T> {

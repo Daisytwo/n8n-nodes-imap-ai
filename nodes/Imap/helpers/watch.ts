@@ -124,7 +124,15 @@ export async function scan(
 		state.last = Math.max(state.last, uid);
 		if (items.some((item) => item.uid === uid)) continue;
 		if (filter || earlier || event === 'attachment') unchecked.push(uid);
-		else items.push({ ...base, uid, event: 'new', ...unreadable });
+		else if (event === 'unread') {
+			// A broken envelope says nothing about \Seen, so the flags are read alone.
+			const message = await attempts.ask(uid, () =>
+				client.fetchOne(String(uid), { uid: true, flags: true }, { uid: true }),
+			);
+			if (!message || !message.flags) unchecked.push(uid);
+			else if (!message.flags.has('\\Seen'))
+				items.push({ ...base, uid, event: 'new', flags: flagList(message.flags), ...unreadable });
+		} else items.push({ ...base, uid, event: 'new', ...unreadable });
 	}
 	if (state.flags && old?.flags && (event === 'deleted' || event === 'changed')) {
 		for (const id of Object.keys(old.flags))

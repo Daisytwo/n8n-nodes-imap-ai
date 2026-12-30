@@ -2,12 +2,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Readable } from 'node:stream';
 import { ImapTrigger } from '../nodes/Imap/ImapTrigger.node';
 
-type Part = 'envelope' | 'headers' | 'body';
+type Part = 'envelope' | 'headers' | 'body' | 'flags';
 type Mail = {
 	/** Parts that nobody can read until then. Some servers also close the connection. */
 	damage?: { parts: Part[]; until: number; closes: boolean };
 	/** The evaluation in n8n fails until then. */
 	unparsable?: number;
+	seen?: boolean;
 };
 type Outage = { kind: 'offline' | 'refused' | 'error' | 'closes'; from: number; to: number };
 
@@ -19,6 +20,7 @@ const server = vi.hoisted(() => ({
 }));
 const raw = (uid: number) =>
 	Buffer.from(`From: a@example.org\r\nSubject: Mail ${uid}\r\n\r\nText ${uid}`);
+const flags = (uid: number) => new Set<string>(server.mails.get(uid)?.seen ? ['\\Seen'] : []);
 const during = (kind: Outage['kind']) =>
 	(server.outages as Outage[]).some(
 		(x) => x.kind === kind && x.from <= Date.now() && Date.now() < x.to,
@@ -77,20 +79,22 @@ vi.mock('imapflow', async () => {
 			}
 			async *fetch(uids: number[], { headers }: any) {
 				for (const uid of uids)
-					if (this.read(uid, [headers ? 'headers' : 'envelope']))
+					if (this.read(uid, headers ? ['headers'] : ['envelope', 'flags']))
 						yield {
 							uid,
-							flags: new Set<string>(),
+							flags: flags(uid),
 							size: raw(uid).length,
 							envelope: { subject: 'Mail ' + uid },
 							headers: headers && raw(uid),
 						};
 			}
-			async fetchOne(range: string, { source }: any, options: any = {}) {
+			async fetchOne(range: string, query: any, options: any = {}) {
 				const all = [...server.mails.keys()];
 				const uid = options.uid ? Number(range) : all[Number(range) - 1];
-				if (!this.read(uid, source ? ['envelope', 'headers', 'body'] : [])) return false;
-				return { uid, seq: all.indexOf(uid) + 1, source: source && raw(uid) };
+				const parts: Part[] = query.source ? ['envelope', 'headers', 'body'] : [];
+				if (!this.read(uid, query.flags ? [...parts, 'flags'] : parts)) return false;
+				const source = query.source && raw(uid);
+				return { uid, seq: all.indexOf(uid) + 1, source, flags: query.flags && flags(uid) };
 			}
 			async download(id: string) {
 				const mail = this.read(Number(id), ['headers', 'body']);
@@ -116,6 +120,7 @@ const body = { includeBody: true };
 const modes: Array<[Record<string, any>, number, Part[]]> = [
 	[{}, 3, ['envelope']],
 	[{ filters: { subject: 'mail' } }, 3, ['envelope']],
+	[{ event: 'unread' }, 3, ['envelope']],
 	[{ options: { includeHeaders: true } }, 3, ['envelope', 'headers']],
 	[{ options: body }, 3, everything],
 	[{ options: { ...body, separateExecutions: true } }, 2, everything],
@@ -138,7 +143,7 @@ function start(params: Record<string, any>, typeVersion: number, last: number) {
 	const state =
 		typeVersion === 1
 			? { uidValidity: '7', lastUidNext: last + 1 }
-			: { '[null,"INBOX","new"]': { validity: '7', last } };
+			: { [`[null,"INBOX","${params.event ?? 'new'}"]`]: { validity: '7', last } };
 	const ctx = {
 		getNode: () => ({ name: 'Trigger', parameters: {}, typeVersion }),
 		getCredentials: async () => ({ user: 'u', password: 'p', host: 'h' }),
@@ -172,13 +177,14 @@ async function simulate(seed: number): Promise<string[]> {
 	const upTo = (n: number) => Math.floor(next() * n);
 	const pick = <T>(list: readonly T[]) => list[upTo(list.length)];
 	const damage = (from: number, forever: boolean) => ({
-		parts: pick<Part[]>([['body'], ['headers', 'body'], everything]),
+		parts: pick<Part[]>([['body'], ['headers', 'body'], everything, [...everything, 'flags']]),
 		until: forever ? Infinity : from + upTo(5 * minute),
 		closes: chance(0.5),
 	});
 	const [params, typeVersion, needed] = pick(modes);
 	const evaluated = needed.length > 1;
 	const filtered = !!params.filters;
+	const unread = params.event === 'unread';
 
 	vi.useFakeTimers({ now: 0 });
 	const old = upTo(4);
@@ -191,6 +197,7 @@ async function simulate(seed: number): Promise<string[]> {
 			const mail: Mail = chance(0.3) ? { damage: damage(at, chance(0.5)) } : {};
 			if (evaluated && chance(0.15))
 				mail.unparsable = chance(0.5) ? Infinity : at + upTo(2 * minute);
+			if (unread) mail.seen = chance(0.5);
 			return { uid: old + 1 + i, at, mail };
 		});
 	for (let i = upTo(4); i > 0; i--) {
@@ -219,15 +226,19 @@ async function simulate(seed: number): Promise<string[]> {
 	const damaged = ({ damage: found }: Mail, parts = everything) =>
 		found?.until === Infinity && found.parts.some((part) => parts.includes(part));
 	const anyReadable = [...server.mails.values()].some((mail) => !damaged(mail));
-	return arrivals.flatMap(({ uid, mail }) => {
+	return arrivals.flatMap(({ uid, at, mail }) => {
 		const found = rows.filter((row) => row.uid === uid);
 		const wrong = (text: string) => [`Seed ${seed}, UID ${uid}: ${text}`];
 		if (found.length > 1) return wrong('repeated');
+		if (mail.seen) return found.length ? wrong('read but reported') : [];
 		// While no message can be read completely, a damaged one may hold back others.
 		if (deleted.has(uid) || !anyReadable) return [];
 		const lost = damaged(mail, needed) || mail.unparsable === Infinity;
 		const own = lost || !!mail.damage || !!mail.unparsable;
-		if (!found.length) return filtered && own ? [] : wrong('missing');
+		// Nobody knows whether a message is unread if its flags are missing for 90 seconds.
+		const unknown =
+			unread && mail.damage?.parts.includes('flags') && mail.damage.until - at > 1.5 * minute;
+		if (!found.length) return (filtered && own) || unknown ? [] : wrong('missing');
 		if (lost && !found[0].contentSkipped) return wrong('unreadable but complete');
 		return !own && found[0].contentSkipped ? wrong('readable but skipped') : [];
 	});

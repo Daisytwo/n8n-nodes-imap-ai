@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 — 2026-12-30
+
+- **New Unread Email no longer reports a message that was already read** if the server repeatedly fails to deliver its sender and subject. The trigger now asks for the read status alone. An unread message arrives with its `flags` and `skipReason: "unreadable"`. If the status stays unknown as well, the message only appears in the log.
+- Options and output fields stay the same.
+
 ## 1.4.0 — 2026-12-29
 
 New nodes use node version 3. Saved nodes keep their version and the format of their output. The [README](README.md#node-versions) compares the versions.

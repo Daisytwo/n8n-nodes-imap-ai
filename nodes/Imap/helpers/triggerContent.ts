@@ -17,7 +17,7 @@ type Content = { row: INodeExecutionData; raw?: Buffer };
 /** A message that nobody could check does not start the workflow, but it must not vanish silently. */
 export function warnUnchecked(ctx: ITriggerFunctions, uid: number) {
 	ctx.logger.warn(
-		`IMAP trigger skipped UID ${uid}. The server could not deliver the data for its filter.`,
+		`IMAP trigger skipped UID ${uid}. The server could not deliver the data needed to check it.`,
 	);
 }
 async function isGone(client: ImapFlow, uid: number) {
