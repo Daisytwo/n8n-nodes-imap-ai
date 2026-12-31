@@ -396,16 +396,21 @@ try {
 	);
 
 	// Version 4 takes mailbox, UID and UIDVALIDITY together from the input.
-	const step = async (operation, inputs, params = {}) => {
+	const items4 = async (operation, inputs, params = {}, data = {}) => {
 		const [items] = await node.execute.call({
 			...common,
+			getCredentials: async () => ({ ...credentials, ...data }),
 			getNode: () => ({ ...common.getNode(), typeVersion: 4 }),
 			getInputData: () => inputs.map((json) => ({ json })),
-			getNodeParameter: (name, _, d) => ({ resource: 'email', operation, ...params })[name] ?? d,
+			getNodeParameter: (name, i, d) => {
+				const value = { resource: 'email', operation, ...params }[name];
+				return (typeof value === 'function' ? value(inputs[i]) : value) ?? d;
+			},
 			continueOnFail: () => false,
 		});
-		return items.map(({ json }) => json);
+		return items;
 	};
+	const step = async (...args) => (await items4(...args)).map(({ json }) => json);
 	const inFolder = (mailbox) => step('search', [{}], { mailbox });
 	const subjects = async (mailbox) => (await inFolder(mailbox)).map((x) => x.subject).sort();
 	await run('create', [{ mailboxName: 'Twin A' }, { mailboxName: 'Twin B' }], 'mailbox');
@@ -468,6 +473,172 @@ try {
 		assert.ok((await step('get', [a2], { output }))[0][field], output);
 	console.log('Version 4 passed');
 
+	// Several input items are checked together before the first of them changes anything.
+	await run('create', [{ mailboxName: 'Many' }, { mailboxName: 'Done' }], 'mailbox');
+	for (const n of [1, 2, 3])
+		await one('append', { mailbox: 'Many', rawMessage: email('Many ' + n) });
+	const [m3, m2, m1] = await inFolder('Many');
+	const byItem = { targetFolder: ({ to }) => to };
+	const manual = { emailSource: 'manual', mailbox: 'Many', uidValidity: m1.uidValidity };
+	const byList = { ...manual, uids: ({ list }) => list, targetFolder: 'Done' };
+	for (const [operation, inputs, params, data, pattern] of [
+		[
+			'bulkMove',
+			[m1, m1].map((x, i) => ({ ...x, to: ['Done', 'Trash'][i] })),
+			byItem,
+			{},
+			/two targets/,
+		],
+		['bulkMove', [m1, m2].map((x, i) => ({ ...x, to: ['Done', 'Gone'][i] })), byItem, {}, /"Gone"/],
+		['bulkMarkRead', [m1, { ...m2, messageId: '<other@example.org>' }], {}, {}, /another email/],
+		['bulkMarkRead', [m1, { ...m2, uid: 999 }], {}, {}, /No message with UID 999/],
+		[
+			'bulkMove',
+			[{ list: m1.uid }, { list: `${m2.uid},${m3.uid}` }],
+			byList,
+			{ maxResults: 1 },
+			/Too many/,
+		],
+	])
+		await assert.rejects(
+			() => step(operation, inputs, params, data),
+			(error) => {
+				assert.match(error.message, pattern);
+				assert.equal(error.context.itemIndex, 1, error.message);
+				return true;
+			},
+		);
+	assert.deepEqual(await subjects('Many'), ['Many 1', 'Many 2', 'Many 3']);
+	await assert.rejects(
+		() => step('move', [m1, { ...m2, uid: 999 }], { targetFolder: 'Done' }),
+		/UID 999.* 1 of 2 emails were already changed\.$/,
+	);
+	const same = await items4('bulkMove', [m2, m2], { targetFolder: 'Done' });
+	assert.deepEqual(
+		same.map(({ json, pairedItem }) => [json.mailbox, json.messageId, pairedItem.item]),
+		[0, 1].map((i) => ['Done', m2.messageId, i]),
+	);
+	assert.deepEqual(await subjects('Done'), ['Many 1', 'Many 2']);
+	// The server knows the Message-ID, even if neither the input nor the fields have it.
+	const { messageId, ...input3 } = m3;
+	const flag3 = { ...manual, uid: m3.uid, flag: '\\Flagged' };
+	assert.equal((await step('flag', [input3], flag3))[0].messageId, messageId);
+
+	// Empty brackets are an ID, but a missing header is none.
+	const withId = (subject, id) =>
+		email(subject).replace(/Message-ID: .*\r\n/, id === undefined ? '' : `Message-ID: ${id}\r\n`);
+	await one('append', { mailbox: 'Many', rawMessage: withId('Brackets', '<>') });
+	await one('append', { mailbox: 'Many', rawMessage: withId('Nothing') });
+	const [nothing, brackets] = await inFolder('Many');
+	assert.deepEqual([nothing.messageId, brackets.messageId], [undefined, '<>']);
+	await assert.rejects(() => step('markRead', [{ ...nothing, messageId: '<>' }]), /another email/);
+	for (const input of [nothing, brackets]) await step('markRead', [input]);
+
+	// A reply draft has exactly the recipients that the output names.
+	const cc = 'Eva <eva@example.org>, eva@example.org, tom@example.org';
+	const [copies] = await step('replyDraft', [m3], {
+		draftBody: 'Hi',
+		targetFolder: 'Drafts',
+		draftOptions: { cc },
+	});
+	const [draft] = await step('getLatest', [{}], { mailbox: 'Drafts', output: 'details' });
+	for (const { cc: list } of [copies, draft])
+		assert.deepEqual(
+			list.map((x) => x.address),
+			['eva@example.org', 'tom@example.org'],
+		);
+	console.log('Several input items, Message-IDs and copies passed');
+
+	// Files without a name count as well, but keep the numbers of all others.
+	const nameless = (disposition, more = []) =>
+		[
+			'Content-Type: multipart/mixed; boundary="n"',
+			'',
+			'--n',
+			'Content-Type: multipart/related; boundary="r"',
+			'',
+			'--r',
+			'Content-Type: text/html',
+			'',
+			'<p>Hi</p><img src="cid:logo">',
+			'--r',
+			'Content-Type: image/png',
+			'Content-ID: <logo>',
+			'Content-Transfer-Encoding: base64',
+			'',
+			'iVBORw0KGgo=',
+			'--r--',
+			...(disposition === undefined
+				? []
+				: [
+						'--n',
+						'Content-Type: application/pdf',
+						...(disposition ? ['Content-Disposition: ' + disposition] : []),
+						'Content-Transfer-Encoding: base64',
+						'',
+						'JVBERi0=',
+					]),
+			...more,
+			'--n--',
+		].join('\r\n');
+	const attached = parts.split('\r\n--mm\r\n')[2].split('\r\n');
+	await run('create', { mailboxName: 'Files' }, 'mailbox');
+	const fileState = {};
+	const watchFiles = async (typeVersion = 3) => {
+		const found = [];
+		const { closeFunction } = await new ImapTrigger().trigger.call({
+			...common,
+			getNode: () => ({ ...common.getNode(), typeVersion }),
+			getMode: () => 'trigger',
+			getWorkflowStaticData: () => (fileState[typeVersion] ??= {}),
+			getNodeParameter: (k, d) =>
+				({ mode: 'poll', mailboxes: 'Files', event: 'attachment', interval: 5 })[k] ?? d,
+			emit: ([rows]) => found.push(...rows.map((r) => r.json.subject)),
+		});
+		await closeFunction();
+		return found.sort();
+	};
+	for (const version of [2, 3]) assert.deepEqual(await watchFiles(version), []);
+	for (const [subject, body] of [
+		['Logo', nameless()],
+		['Plain', nameless('')],
+		['Inline', nameless('inline')],
+		['Both', nameless('', ['--n', ...attached])],
+	])
+		await one('append', { mailbox: 'Files', rawMessage: email(subject, body) });
+	const withFiles = ['Both', 'Inline', 'Plain'];
+	for (const version of [2, 3]) {
+		assert.deepEqual(await watchFiles(version), withFiles);
+		const hits = await run(
+			'search',
+			{ mailbox: 'Files', searchFilters: { mimeType: 'application/pdf' } },
+			'email',
+			version,
+		);
+		assert.deepEqual(hits.map((x) => x.json.subject).sort(), withFiles);
+		const { uid } = hits.find((x) => x.json.subject === 'Both').json;
+		const both = await one('downloadAttachments', { mailbox: 'Files', uid }, 'download', version);
+		assert.deepEqual(
+			both.json.attachments.map((x) => [x.part, x.filename, x.binaryKey]),
+			[
+				['3', 'tiny.pdf', 'attachment_0'],
+				['2', '', 'attachment_1'],
+			],
+		);
+	}
+	for (const message of await step('search', [{}], { mailbox: 'Files', output: 'full' }))
+		for (const { part, contentType } of message.attachments) {
+			const [file] = await items4('downloadAttachments', [message], {
+				resource: 'download',
+				attachmentFilter: { part },
+			});
+			assert.match(
+				file.binary.attachment_0.data.toString('latin1'),
+				contentType === 'image/png' ? /^.PNG/ : /^%PDF-$/,
+			);
+		}
+	console.log('Files without a name passed');
+
 	const emitted = [];
 	const state = {};
 	const start = async (mode) =>
@@ -488,6 +659,26 @@ try {
 		);
 		await trigger.closeFunction();
 		trigger = undefined;
+	}
+	// The inbox is the same folder in any spelling, so nothing is skipped after a new one.
+	const inboxState = {};
+	const inbox = async (mailboxes) => {
+		const found = [];
+		const { closeFunction } = await new ImapTrigger().trigger.call({
+			...common,
+			getMode: () => 'trigger',
+			getWorkflowStaticData: () => inboxState,
+			getNodeParameter: (k, d) => ({ mode: 'poll', mailboxes, interval: 5 })[k] ?? d,
+			emit: ([rows]) => found.push(...rows.map((r) => r.json.subject)),
+		});
+		await closeFunction();
+		return found;
+	};
+	assert.deepEqual(await inbox('Inbox'), []);
+	for (const mailboxes of ['INBOX', 'inbox']) {
+		await one('append', { rawMessage: email('Before ' + mailboxes) });
+		assert.deepEqual(await inbox(mailboxes), ['Before ' + mailboxes]);
+		assert.equal(Object.keys(inboxState).length, 1);
 	}
 	// Content, link removal and separate executions of the version 2 trigger.
 	const runs = [];

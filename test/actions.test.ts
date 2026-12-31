@@ -1,4 +1,4 @@
-import { it, expect, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import type { IExecuteFunctions } from 'n8n-workflow';
@@ -154,6 +154,93 @@ it('lists parts without downloading and streams only matched parts', async () =>
 		});
 		expect(row.json.attachmentCount).toBe(count);
 	}
+});
+it('downloads files without a name after all others and an embedded one by its number', async () => {
+	const logo = { type: 'image/png', part: '1.2', id: '<logo>' };
+	const scan = { type: 'application/pdf', part: '2' };
+	const client = {
+		fetchOne: async () => ({
+			bodyStructure: {
+				type: 'multipart/mixed',
+				childNodes: [
+					{ type: 'multipart/related', childNodes: [{ type: 'text/html', part: '1.1' }, logo] },
+					scan,
+					{ ...part, part: '3' },
+				],
+			},
+		}),
+		download: async (_id: string, number: string) => ({
+			content: Readable.from([Buffer.from('part ' + number)]),
+		}),
+	};
+	const load = async (attachmentFilter: object, version: number) => {
+		const [{ binary = {} }] = await invoke(
+			'download',
+			'downloadAttachments',
+			client,
+			{ attachmentFilter },
+			version,
+		);
+		return Object.entries(binary).map(([key, { fileName, data }]) => [key, fileName, String(data)]);
+	};
+	for (const version of [2, 3]) {
+		expect(await load({}, version)).toEqual([
+			['attachment_0', 'sale_offer.pdf', 'part 3'],
+			['attachment_1', 'attachment_1', 'part 2'],
+		]);
+		expect(await load({ part: '1.2' }, version)).toEqual([
+			['attachment_0', 'attachment_0', 'part 1.2'],
+		]);
+		expect(await load({ part: '1.1' }, version)).toEqual([]);
+	}
+});
+describe('a server that returns the header of the container instead of the part', () => {
+	// GreenMail does so for "1.2.MIME", for example. Then the library cannot decode the content.
+	const load = async (
+		node: object,
+		content: string,
+		meta?: object,
+		resource = 'download',
+		operation = 'downloadAttachments',
+	) => {
+		const structure = {
+			type: 'multipart/mixed',
+			childNodes: [{ type: 'multipart/related', childNodes: [node] }],
+		};
+		const client = {
+			fetchOne: async () => ({ bodyStructure: structure }),
+			download: async () => ({ content: Readable.from([Buffer.from(content)]), meta }),
+		};
+		const [{ binary = {} }] = await invoke(resource, operation, client, {}, 3);
+		return Object.values(binary).map(({ data }: any) => Buffer.from(data).toString('latin1'));
+	};
+	const file = { type: 'application/pdf', part: '1.2' };
+	it.each([
+		['base64', 'JVBERi0x\r\nLjQ=\r\n', '%PDF-1.4'],
+		['BASE64', 'JVBERi0xLjQ=', '%PDF-1.4'],
+		['quoted-printable', 'a=3D1=\r\n=FC', 'a=1\xfc'],
+		['base64', '', ''],
+	])('decodes %s by the structure of the message', async (encoding, content, expected) => {
+		for (const meta of [undefined, {}, { contentType: 'multipart/related', encoding: '7bit' }])
+			expect(await load({ ...file, encoding }, content, meta)).toEqual([expected]);
+	});
+	it('never decodes anything twice or without need', async () => {
+		const text = 'JVBERi0xLjQ=';
+		for (const encoding of ['base64', 'quoted-printable'])
+			expect(await load({ ...file, encoding: 'base64' }, text, { encoding })).toEqual([text]);
+		for (const encoding of [undefined, '7bit', '8BIT', 'binary', 'x-unknown'])
+			expect(await load({ ...file, encoding }, text)).toEqual([text]);
+		// A forwarded message can have the same number as the only file that it contains.
+		const inner = { ...file, encoding: 'base64' };
+		const forwarded = { ...file, type: 'message/rfc822', encoding: '7bit', childNodes: [inner] };
+		expect(await load(forwarded, 'Subject: Hi\r\n\r\nJVBERi0=')).toEqual([
+			'Subject: Hi\r\n\r\nJVBERi0=',
+		]);
+	});
+	it('decodes invitations as well', async () => {
+		const invitation = { type: 'text/calendar', part: '1.2', encoding: 'base64' };
+		expect(await load(invitation, 'QkVHSU4=', {}, 'calendar', 'extractIcs')).toEqual(['BEGIN']);
+	});
 });
 it('preserves EML and v1 binary output and enforces size before downloading', async () => {
 	const c = files();

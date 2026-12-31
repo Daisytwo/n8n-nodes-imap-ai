@@ -120,7 +120,9 @@ The search filters for files only select the emails. You still get all files of 
 
 If the HTML is extremely large or deeply nested, the node returns its text without layout. This way a hostile message cannot crash n8n.
 
-**Remove Quotes** drops lines starting with `>` and everything below the introduction of a previous message, as Gmail, Thunderbird and Outlook write it in English and German. A message that starts with the header lines of Outlook is kept as forwarded content. Quote and signature removal are heuristics. Text cleanup drops the original HTML if the message has any text. Details and Text and Everything with Files load complete messages. Short Preview downloads the selected text part and skips separate attachment parts. Download Attachments streams matching parts to binary fields `attachment_0`, `attachment_1` and so on. **Part Number** selects them by their `part`, separated by commas. Actual storage depends on n8n's binary mode. An oversized download fails the item. MIME structure sizes may reflect encoded bytes. Named inline parts and calendar parts are included.
+**Remove Quotes** drops lines starting with `>` and everything below the introduction of a previous message, as Gmail, Thunderbird and Outlook write it in English and German. A message that starts with the header lines of Outlook is kept as forwarded content. Quote and signature removal are heuristics. Text cleanup drops the original HTML if the message has any text. Details and Text and Everything with Files load complete messages. Short Preview downloads the selected text part and skips separate attachment parts. Download Attachments streams matching parts to binary fields `attachment_0`, `attachment_1` and so on. **Part Number** selects them by their `part`, separated by commas. Actual storage depends on n8n's binary mode. An oversized download fails the item. MIME structure sizes may reflect encoded bytes.
+
+**Whatever a mail program shows as an attachment counts as a file.** This includes calendar invitations and files without a name, for example a PDF that the sender did not name. Files without a name come after all others in the list, and a filter by name does not find them. Images inside the HTML text and digital signatures are only listed if they have a name. Otherwise, download them by their number, which Get returns with **Everything with Files**.
 
 ### Sender check and unsubscribe link
 
@@ -147,9 +149,19 @@ Both are available under **Options** of the read operations and of the trigger f
 - **All details come from the same input item.** If `mailbox`, `uid` or `uidValidity` is missing, the node stops. With several input items, it checks all of them first and changes nothing until then.
 - **If the input has a Message-ID, it is compared.** This also reveals a wrong account that has the same folder with the same numbers. If the Message-ID is missing or the same in both accounts, the node cannot tell them apart. The trigger returns it for new emails, and version 4 for every email except after Save Draft, Save Reply Draft and Append.
 - **If a node in between drops the fields,** select **Enter Manually** and take them with expressions such as `{{ $('Search').item.json.mailbox }}`. Mailbox, UID and UIDVALIDITY are required for changes. Mailbox and UID are enough for reading, but then a mix-up stays unnoticed. Take the **Message ID** as well. Without it, the node only notices a wrong folder or a wrong account with the same numbers if the input names the same email.
-- **Bulk Move** and **Bulk Mark Read** handle all input items together, with one request per folder. They check all folders before the first change. **Maximum Results per Input** of the credential is the limit.
+- **Bulk Move** and **Bulk Mark Read** handle all input items together, with one request per folder and target. They check all emails and target folders before the first change. An email that the input names several times is only changed once. If the input has two different targets for the same email, the node stops. **Maximum Results per Input** of the credential is the limit.
 - **The output names the email where it is now,** and its old place in `source`. After **Copy**, it is still the original, and `copy` names the copy. If the server does not tell the new UID, it is missing, and a following step stops.
 - **As a tool of an AI agent,** there is no previous step. The model has to name all three details for a change. Let it copy the Message-ID as well, as in the [mail assistant](examples/assistant.json).
+
+**With several input items, an error can occur after earlier emails were already changed.** IMAP cannot undo changes. When an error is noticed depends on the operation:
+
+| Error | Move, Delete and other single operations | Bulk Move and Bulk Mark Read |
+| --- | --- | --- |
+| Mailbox, UID or UIDVALIDITY missing in an input item | before the first change | before the first change |
+| Email gone, wrong Message-ID, target folder missing | only at the item concerned | before the first change |
+| Lost connection, missing permission, full mailbox, changes by other programs | during the change | during the change |
+
+If the node stops, the error tells how many emails were already changed. With **Continue on Fail**, only the input items concerned return an error, and the others go on.
 
 In versions 1 to 3, you enter mailbox and UID separately, and for bulk operations comma-separated UIDs of one folder. There, **Expected UIDVALIDITY** protects against outdated UIDs, but not against a wrong folder with the same numbers.
 
@@ -171,7 +183,7 @@ The node checks UID existence before writes and reads back flags after changes. 
 - **Reply to All** adds the other recipients as Cc. Your own address is left out if it is the user of the credential or set as **From**. Set **From** when you use an alias.
 - **Quote Original Message** adds the original text below yours and is on by default. HTML messages are quoted as text, without pictures or markup.
 - **Options** add From, Cc, Bcc, attachments from input binary fields and an HTML body. They also apply to **Save Draft**.
-- The output lists all recipients of the draft in `to`, `cc` and `bcc`.
+- The output lists exactly the recipients of the draft in `to`, `cc` and `bcc`. Repeated addresses are left out, and a group becomes its single addresses.
 
 The original message stays unchanged and is not marked as answered, because nothing has been sent yet. Attachments of the original are not copied.
 

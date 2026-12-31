@@ -98,7 +98,7 @@ export async function calendar(
 	const out: INodeExecutionData[] = [];
 	const seen = new Set<string>();
 	for (const file of attachments) {
-		const stream = await budget.stream(client, uid, file.part);
+		const stream = await budget.stream(client, uid, file.part, m.bodyStructure);
 		const chunks: Buffer[] = [];
 		let size = 0;
 		for await (const chunk of stream) {

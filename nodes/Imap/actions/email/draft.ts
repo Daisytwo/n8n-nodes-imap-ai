@@ -24,7 +24,7 @@ function addresses(list?: MessageAddressObject[]): Address[] {
 	);
 }
 const key = (address: string) => address.trim().toLowerCase();
-function unique(list: Address[], skip: Set<string>) {
+function unique(list: Address[], skip: Iterable<string> = []) {
 	const seen = new Set(skip);
 	return list.filter(({ address }) => !seen.has(key(address)) && !!seen.add(key(address)));
 }
@@ -74,14 +74,14 @@ async function reply(
 	// A reply to a message of your own continues the conversation with its recipients.
 	const mine = sender.length > 0 && sender.every(({ address }) => own.has(key(address)));
 	const replyTo = addresses(envelope.replyTo);
-	const to = unique(mine ? addresses(envelope.to) : replyTo.length ? replyTo : sender, new Set());
+	const to = unique(mine ? addresses(envelope.to) : replyTo.length ? replyTo : sender);
 	if (!to.length) throw new Error('The message has no address to reply to');
 	const others = mine
 		? addresses(envelope.cc)
 		: [...addresses(envelope.to), ...addresses(envelope.cc)];
 	const cc =
 		ctx.getNodeParameter('replyAll', i, false) === true
-			? unique(others, new Set([...own, ...to.map(({ address }) => key(address))]))
+			? unique(others, [...own, ...to.map(({ address }) => key(address))])
 			: [];
 
 	const { references } = message.headers ? await simpleParser(message.headers) : {};
@@ -167,15 +167,20 @@ export async function compose(
 		}
 	}
 
-	const extraCc = typed(options.cc);
-	const replyCc = unique(answer?.cc ?? [], new Set(extraCc.map(({ address }) => key(address))));
-	const cc = [...replyCc, ...(options.cc?.trim() ? [options.cc] : [])];
-	const bcc = typed(options.bcc);
+	// The output of a reply names all recipients, so the draft gets exactly the same ones.
+	const extraCc = unique(typed(options.cc));
+	const replyCc = unique(
+		answer?.cc ?? [],
+		extraCc.map(({ address }) => key(address)),
+	);
+	const cc = [...replyCc, ...extraCc];
+	const bcc = unique(typed(options.bcc));
+	const copies = answer ? { cc, bcc } : { cc: options.cc?.trim(), bcc: options.bcc?.trim() };
 	const message = new MailComposer({
 		...(from ? { from } : {}),
 		to: answer?.to ?? param('draftTo'),
-		...(cc.length ? { cc } : {}),
-		...(options.bcc?.trim() ? { bcc: options.bcc } : {}),
+		...(copies.cc?.length ? { cc: copies.cc } : {}),
+		...(copies.bcc?.length ? { bcc: copies.bcc } : {}),
 		subject: answer?.subject ?? param('draftSubject'),
 		text,
 		...(html === undefined ? {} : { html }),
@@ -191,7 +196,7 @@ export async function compose(
 		details: answer && {
 			inReplyTo: answer.inReplyTo,
 			to: answer.to,
-			cc: [...replyCc, ...extraCc],
+			cc,
 			...(bcc.length ? { bcc } : {}),
 			subject: answer.subject,
 			source: answer.source,

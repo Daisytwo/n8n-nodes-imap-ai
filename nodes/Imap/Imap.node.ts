@@ -14,8 +14,8 @@ import {
 	emailOps,
 	EmailRefError,
 	namesEmails,
-	usesPreviousStep,
 	type Email,
+	type EmailRef,
 } from './helpers/email';
 import { explain } from './helpers/errors';
 import { allowed, authorize, checkFolder, integer, jsonSafe, select } from './helpers/policy';
@@ -32,6 +32,8 @@ export async function route(
 	ctx: IExecuteFunctions,
 	session: Pick<Awaited<ReturnType<typeof open>>, 'client' | 'permissions'> & { user?: string },
 	i: number,
+	/** The emails that this input item names, unless the operation or the version needs none. */
+	named?: EmailRef[],
 ): Promise<INodeExecutionData[]> {
 	const { client, permissions: p, user } = session;
 	const param = (name: string, defaultValue = '') =>
@@ -64,10 +66,9 @@ export async function route(
 				throw new NodeOperationError(ctx.getNode(), 'Unknown mailbox action');
 		}
 	}
-	const named = needsEmail(ctx, resource, op) ? chosenEmails(ctx, i, op, p.maxResults) : undefined;
 	if (named && changeOps.includes(op)) {
-		const change = await prepare(client, p, op, named, settingsOf(ctx, i, op));
-		return (await change()).map((json) => ({ json }));
+		const { emails, change } = await prepare(client, p, op, named, settingsOf(ctx, i, op));
+		return (await change(emails)).map((json) => ({ json }));
 	}
 	const mailbox =
 		op === 'saveDraft' ? '' : checkFolder(p, named ? named[0].mailbox : param('mailbox', 'INBOX'));
@@ -92,12 +93,10 @@ export async function route(
 	if (resource === 'calendar') return calendar(ctx, client, ref, op, i, budget, p.maxResults);
 	throw new NodeOperationError(ctx.getNode(), 'Unsupported resource');
 }
-/** Whether an operation acts on given emails that have to be named completely. */
-function needsEmail(ctx: IExecuteFunctions, resource: string, op: string) {
+/** Whether an operation acts on given emails. */
+function needsEmail(resource: string, op: string) {
 	return (
-		namesEmails(ctx) &&
-		['email', 'download', 'calendar'].includes(resource) &&
-		[...emailOps, ...bulkOps].includes(op)
+		['email', 'download', 'calendar'].includes(resource) && [...emailOps, ...bulkOps].includes(op)
 	);
 }
 function errorItem(ctx: IExecuteFunctions, index: number, error: Error): INodeExecutionData {
@@ -141,33 +140,44 @@ export class Imap implements INodeType {
 	async execute(this: IExecuteFunctions) {
 		const inputs = this.getInputData();
 		const out: INodeExecutionData[][] = inputs.map(() => []);
+		// Every input item is only read once, so that exactly those emails change that were checked.
+		const named = new Map<number, EmailRef[]>();
+		let changing = '';
+		const done = (i: number, item: INodeExecutionData, position = out[i].length) => {
+			out[i][position] = { ...item, json: jsonSafe(item.json), pairedItem: { item: i } };
+		};
 		const fail = (cause: Error, items: number[]) => {
 			const error = explain(cause);
-			if (!this.continueOnFail()) {
-				const description = error instanceof EmailRefError ? error.description : undefined;
-				throw new NodeOperationError(this.getNode(), error, { itemIndex: items[0], description });
+			if (this.continueOnFail()) {
+				for (const i of items) out[i] = [errorItem(this, i, error)];
+				return;
 			}
-			for (const i of items) out[i] = [errorItem(this, i, error)];
+			// A step with several items has already named the one that failed.
+			if (error instanceof NodeOperationError) throw error;
+			const description = error instanceof EmailRefError ? error.description : undefined;
+			// Nobody could see from the failure alone how far the node got.
+			const changed = changing ? out.flat().length : 0;
+			if (changed)
+				error.message += ` ${changed} of ${[...named.values()].flat().length} emails were already changed.`;
+			throw new NodeOperationError(this.getNode(), error, { itemIndex: items[0], description });
 		};
 
 		let steps = inputs.map((_, i) => [i]);
-		let bulk = '';
 		if (inputs.length && namesEmails(this)) {
 			const op = String(this.getNodeParameter('operation', 0));
-			if (needsEmail(this, String(this.getNodeParameter('resource', 0)), op)) {
+			if (needsEmail(String(this.getNodeParameter('resource', 0)), op)) {
+				if (changeOps.includes(op)) changing = op;
 				// Find an incomplete email in any input item before the first email is changed.
-				steps = steps.filter((items) => {
+				steps = steps.filter(([i]) => {
 					try {
-						return chosenEmails(this, items[0], op).length > 0;
+						named.set(i, chosenEmails(this, i, op));
+						return true;
 					} catch (error) {
-						fail(error, items);
+						fail(error, [i]);
 						return false;
 					}
 				});
-				if (steps.length && bulkOps.includes(op) && usesPreviousStep(this)) {
-					bulk = op;
-					steps = [steps.flat()];
-				}
+				if (steps.length && bulkOps.includes(op)) steps = [steps.flat()];
 			}
 		}
 
@@ -182,15 +192,12 @@ export class Imap implements INodeType {
 						failure = error;
 						throw error;
 					});
-					const done = bulk
-						? await changeTogether(this, session, bulk, items, fail)
-						: new Map([[items[0], await route(this, session, items[0])]]);
-					for (const [i, results] of done)
-						out[i] = results.map((item) => ({
-							...item,
-							json: jsonSafe(item.json),
-							pairedItem: { item: i },
-						}));
+					if (bulkOps.includes(changing))
+						await changeTogether(this, session, changing, named, { done, fail });
+					else {
+						const [i] = items;
+						for (const item of await route(this, session, i, named.get(i))) done(i, item);
+					}
 				} catch (error) {
 					fail(error, items);
 					if (session && !session.client.usable) {

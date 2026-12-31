@@ -37,7 +37,7 @@ function activationError(error: Error, folder: string) {
 }
 
 type WatchSettings = {
-	/** The path as typed. Saved positions are stored under it. */
+	/** The path as typed. The position in the folder is saved under it. */
 	folder: string;
 	event: string;
 	idle: boolean;
@@ -56,23 +56,37 @@ async function watch(
 	const content = !!(options.includeBody || options.includeHeaders);
 	const scanning = new Attempts();
 	const reading = new Attempts();
-	const key = JSON.stringify([
-		ctx.getNode().credentials?.[String(ctx.getNode().parameters.account || 'imapApi')]?.id,
-		folder,
-		event,
-	]);
-	const saved = () =>
-		(data[key] as unknown as Cursor | undefined) ?? (legacy ? cursorV1(data) : undefined);
+	const keyOf = (name: string) =>
+		JSON.stringify([
+			ctx.getNode().credentials?.[String(ctx.getNode().parameters.account || 'imapApi')]?.id,
+			name,
+			event,
+		]);
+	const key = keyOf(folder);
+	// The inbox is the same folder in any spelling, so the position goes on after a new one.
+	const spellings = () =>
+		path === 'INBOX'
+			? Object.keys(data).filter((x) => x === keyOf(/,"(inbox)",/i.exec(x)?.[1] ?? ''))
+			: [];
+	const saved = () => {
+		const validity = client && client.mailbox && String(client.mailbox.uidValidity);
+		// Older versions saved one for every spelling. The highest UID belongs to the latest one.
+		const [latest] = [key, ...spellings()]
+			.flatMap((x) => (data[x] as unknown as Cursor | undefined) ?? [])
+			.sort(
+				(a, b) =>
+					Number(b.validity === validity) - Number(a.validity === validity) || b.last - a.last,
+			);
+		return latest ?? (legacy ? cursorV1(data) : undefined);
+	};
 	const filterable = !legacy && ['new', 'unread', 'attachment'].includes(event);
 	const save = (cursor: Cursor) => {
+		for (const other of spellings()) if (other !== key) delete data[other];
 		data[key] = {
 			...cursor,
 			...(filterable ? { filter: filter ?? null } : {}),
 		} as unknown as IDataObject;
 	};
-	// Messages that an earlier filter left out may still be waiting, because n8n does not save the
-	// position for them. A new filter must not report them later.
-	const before = saved()?.filter;
 	let earlier: ScanOptions['earlier'];
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let client: ImapFlow | undefined;
@@ -114,7 +128,10 @@ async function watch(
 		const box = await client.mailboxOpen(checkFolder(session.permissions, path), {
 			readOnly: true,
 		});
-		if (!opened && before && JSON.stringify(before) !== JSON.stringify(filter))
+		// Messages that an earlier filter left out may still be waiting, because n8n does not save the
+		// position for them. A new filter must not report them later.
+		const before = opened ? undefined : saved()?.filter;
+		if (before && JSON.stringify(before) !== JSON.stringify(filter))
 			earlier = { filter: before, before: box.uidNext || Infinity };
 		opened = true;
 		if (idle) {

@@ -1,7 +1,7 @@
-import type { ImapFlow } from 'imapflow';
+import type { ImapFlow, ListResponse } from 'imapflow';
 import type { IDataObject, IExecuteFunctions } from 'n8n-workflow';
 import { namesEmails } from '../../helpers/email';
-import { missingFolder, onFolder } from '../../helpers/errors';
+import { isMissingFolder, missingFolder, onFolder } from '../../helpers/errors';
 import { checkFolder, integer, jsonSafe, select, uids, type Policy } from '../../helpers/policy';
 import { resolveSequence, sequenceOps } from '../../helpers/uidSequence';
 import { compose, type DraftSource } from './draft';
@@ -41,10 +41,10 @@ function namespacePrefix(client: ImapFlow) {
 	return (client as unknown as { namespace?: { prefix?: string } }).namespace?.prefix ?? '';
 }
 /** Whether a folder is the trash or lies in it, however its path is written. */
-async function isTrash(client: ImapFlow, path: string) {
+async function isTrash(client: ImapFlow, path: string, listed?: ListResponse[]) {
 	const same = (x: string) => x.normalize('NFC').toLowerCase();
 	const names = [path, namespacePrefix(client) + path].map(same);
-	return (await client.list())
+	return (listed ?? (await client.list()))
 		.filter((box) => box.specialUse === '\\Trash')
 		.some((box) => {
 			const trash = same(box.path);
@@ -53,19 +53,40 @@ async function isTrash(client: ImapFlow, path: string) {
 			);
 		});
 }
-async function folderExists(client: ImapFlow, path: string) {
-	return (await client.list()).some(
+async function folderExists(client: ImapFlow, path: string, listed?: ListResponse[]) {
+	return (listed ?? (await client.list())).some(
 		(box) =>
 			[path, namespacePrefix(client) + path].includes(box.path) &&
 			!['\\Noselect', '\\NonExistent'].some((x) => box.flags?.has(x)),
 	);
 }
+function allowCreation(p: Policy) {
+	if (p.profile !== 'full')
+		throw new Error('The target folder does not exist. Creating it requires Full Access.');
+}
+/** Stop if a target folder is missing and will not be created either. */
+export async function expectFolder(
+	client: ImapFlow,
+	p: Policy,
+	path: string,
+	create: boolean,
+	listed: ListResponse[],
+) {
+	if (await folderExists(client, path, listed)) return;
+	if (create) return allowCreation(p);
+	// Some servers accept folders that they do not list.
+	try {
+		if (await client.status(path, { uidNext: true })) return;
+	} catch (error) {
+		if (!isMissingFolder(error)) throw error;
+	}
+	throw missingFolder(path);
+}
 /** Returns whether the folder had to be created. Parallel runs may create the same one. */
 async function ensureFolder(client: ImapFlow, p: Policy, path: string) {
 	const usable = () => folderExists(client, path);
 	if (await usable()) return false;
-	if (p.profile !== 'full')
-		throw new Error('The target folder does not exist. Creating it requires Full Access.');
+	allowCreation(p);
 	try {
 		const result = await client.mailboxCreate(path);
 		if (!result) throw new Error('Folder creation not confirmed');
@@ -97,12 +118,13 @@ export async function destination(
 	op: string,
 	mailbox: string,
 	chosen: string,
+	listed?: ListResponse[],
 ) {
 	const special = op === 'archive' ? '\\Archive' : op === 'trash' ? '\\Trash' : '';
 	const manual = chosen || (op === 'restore' ? 'INBOX' : '');
 	const target = special ? await resolveTarget(client, p, manual, special) : checkFolder(p, manual);
 	if (mailbox === target) throw new Error('Select a different target folder');
-	if (p.profile === 'assistant' && (await isTrash(client, target)))
+	if (p.profile === 'assistant' && (await isTrash(client, target, listed)))
 		throw new Error('Transfers to Trash require Full Access');
 	return target;
 }

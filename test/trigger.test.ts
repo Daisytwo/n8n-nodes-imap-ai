@@ -485,6 +485,71 @@ describe('activation', () => {
 		expect(Object.keys(t.state)).toEqual([key('new', 'Inbox')]);
 		await t.stop();
 	});
+	it('goes on at the same position if the inbox is written differently', async () => {
+		for (const [event, typeVersion] of [
+			['new', 3],
+			['unread', 2],
+			['attachment', 3],
+			['new', 1],
+		] as const)
+			for (const [before, now] of [
+				['Inbox', 'INBOX'],
+				['INBOX', 'inbox'],
+				['iNbOx', 'Inbox'],
+			]) {
+				for (const uid of [4, 5]) arrive(uid, { structure: { type: 'application/pdf' } });
+				const params = { mailboxes: now, mailbox: now, event };
+				const t = await start(params, after(4, key(event, before)), { typeVersion });
+				expect(uids(t)).toEqual([5]);
+				await t.stop();
+				expect(Object.keys(t.state)).toEqual([key(event, now)]);
+				expect(t.state[key(event, now)].last).toBe(5);
+			}
+	});
+	it('takes the latest position if older versions saved several for the inbox', async () => {
+		for (const uid of [4, 5, 6]) arrive(uid);
+		const old = (last: number, validity = '7') => ({ validity, last });
+		for (const [state, expected] of [
+			[{ INBOX: old(4), Inbox: old(5) }, [6]],
+			[{ INBOX: old(5), Inbox: old(4) }, [6]],
+			// The numbers of another UIDVALIDITY say nothing about this folder.
+			[{ INBOX: old(99, '6'), Inbox: old(4) }, [5, 6]],
+			[{ INBOX: old(4), Inbox: old(99, '6') }, [5, 6]],
+			[{ INBOX: old(4, '5'), Inbox: old(3, '6') }, []],
+		] as const) {
+			const saved = Object.entries(state).map(([name, cursor]) => [key('new', name), cursor]);
+			const t = await start({}, Object.fromEntries(saved));
+			expect(uids(t)).toEqual(expected);
+			await t.stop();
+			expect(t.state).toEqual({ [key()]: expect.objectContaining({ validity: '7', last: 6 }) });
+		}
+	});
+	it('leaves positions of other folders, events and accounts alone', async () => {
+		arrive(5);
+		const others = {
+			...after(1, key('unread', 'Inbox')),
+			...after(1, key('new', 'Inbox/Sub')),
+			...after(1, key('new', 'My "inbox",')),
+			...after(1, '["other","Inbox","new"]'),
+		};
+		let t = await start({}, structuredClone(others));
+		expect(uids(t)).toEqual([]);
+		await t.stop();
+		expect(t.state).toEqual({ ...others, [key()]: expect.objectContaining({ last: 5 }) });
+		// The spelling of any other folder matters.
+		t = await start({ mailboxes: 'archive' }, after(4, key('new', 'Archive')));
+		expect(uids(t)).toEqual([]);
+		expect(Object.keys(t.state)).toEqual([key('new', 'Archive'), key('new', 'archive')]);
+		await t.stop();
+	});
+	it('does not report what an earlier filter left out if the spelling changes as well', async () => {
+		for (const uid of [4, 5]) arrive(uid);
+		const filter = { subject: ['mail 4'] };
+		const state = after(3, key('new', 'Inbox'), { filter });
+		const t = await start({ filters: { from: 'a@example.org' } }, state);
+		expect(uids(t)).toEqual([4]);
+		await t.stop();
+	});
 	it('starts to wait for new mail right after a check', async () => {
 		await (await start()).stop();
 		await (await start({ mode: 'poll' })).stop();

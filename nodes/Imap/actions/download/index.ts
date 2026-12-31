@@ -63,7 +63,7 @@ export async function download(
 			...(binary ? { binary } : {}),
 		};
 	}
-	// Get also lists the files inside of a forwarded message, so their numbers have to work here.
+	// Every number that Get lists has to work here, even that of a file in a forwarded message.
 	const attachments = matching(parts(message.bodyStructure, !!filter.part), filter);
 	const binary: IBinaryKeyData = {};
 	const metadata = [];
@@ -74,7 +74,7 @@ export async function download(
 		}
 		if (op !== 'downloadAttachments') throw new Error('Unknown download operation');
 		const key: string = 'attachment_' + metadata.length;
-		const stream = await budget.stream(client, uid, a.part);
+		const stream = await budget.stream(client, uid, a.part, message.bodyStructure);
 		const name = a.filename.replace(/[/\\\x00-\x1f]/g, '_') || key;
 		binary[key] = await ctx.helpers.prepareBinaryData(stream, name, a.contentType);
 		metadata.push({ ...a, binaryKey: key });
