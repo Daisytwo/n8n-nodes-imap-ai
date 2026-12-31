@@ -74,7 +74,7 @@ export async function download(
 		}
 		if (op !== 'downloadAttachments') throw new Error('Unknown download operation');
 		const key: string = 'attachment_' + metadata.length;
-		const stream = await budget.stream(client, uid, a.part);
+		const stream = await budget.stream(client, uid, a.part, message.bodyStructure);
 		const name = a.filename.replace(/[/\\\x00-\x1f]/g, '_') || key;
 		binary[key] = await ctx.helpers.prepareBinaryData(stream, name, a.contentType);
 		metadata.push({ ...a, binaryKey: key });

@@ -126,5 +126,11 @@ describe('Search', () => {
 		} as any;
 		const b = new Budget(4);
 		await expect(buffer(await b.stream(c, 1))).rejects.toThrow('size limit');
+		// The limit also holds if the server does not say how the part is encoded.
+		const structure = { type: 'application/pdf', part: '1', encoding: 'base64' };
+		await expect(new Budget(4).stream(c, 1, '1', structure)).rejects.toThrow('size limit');
+		expect(await buffer(await new Budget(5).stream(c, 1, '1', structure))).toEqual(
+			Buffer.from('abcde', 'base64'),
+		);
 	});
 });

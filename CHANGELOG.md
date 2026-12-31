@@ -20,6 +20,7 @@ New nodes use node version 4, new triggers still version 3. Saved nodes of versi
 
 - **Files without a name are no longer overlooked.** An invoice whose sender did not name the PDF was missing in New Email with Attachments, the search filters for files, file lists and Download Attachments. These files come after all others, so that `attachment_0` is still the same file in existing workflows. Embedded images, digital signatures and other versions of the text still need a name to be listed.
 - **Every part number that Get returns works in Download Attachments**, also for embedded images without a name. A forwarded message that is embedded in the text and consists of a single file is the only exception.
+- **Attachments are decoded even if the server returns a wrong header for a part inside of another one.** Before, the downloaded file contained only its Base64 text.
 - **The trigger no longer skips emails if the inbox is written differently than before**, for example INBOX instead of Inbox.
 - **Save Reply Draft** saves exactly the recipients that its output names. A repeated address in Cc or Bcc was saved twice, and a group now becomes its single addresses.
 

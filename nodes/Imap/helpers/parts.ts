@@ -1,5 +1,7 @@
 import type { MessageStructureObject, ImapFlow } from 'imapflow';
 import { Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
+import { simpleParser } from '../vendor';
 
 export interface Part {
 	part: string;
@@ -110,6 +112,18 @@ export function matching<T extends Omit<Part, 'inline'>>(list: T[], filter: Part
 	);
 }
 
+/** How a part is encoded. A forwarded message can have the same number as its only part. */
+function encodingOf(node: MessageStructureObject | undefined, part: string): string | undefined {
+	if (!node) return undefined;
+	if (!node.type.startsWith('multipart/') && (node.part || '1') === part) return node.encoding;
+	for (const child of node.childNodes ?? []) {
+		const encoding = encodingOf(child, part);
+		if (encoding) return encoding;
+	}
+	return undefined;
+}
+const isEncoded = (encoding?: string) => /^(?:base64|quoted-printable)$/i.test(encoding ?? '');
+
 export class DownloadLimitError extends Error {}
 
 export class Budget {
@@ -122,14 +136,20 @@ export class Budget {
 		this.check(bytes);
 		this.remaining -= bytes;
 	}
-	async stream(client: ImapFlow, uid: number, part?: string) {
+	/** With the structure of the message, a part is decoded even if the server has no header for it. */
+	async stream(
+		client: ImapFlow,
+		uid: number,
+		part?: string,
+		structure?: MessageStructureObject,
+	): Promise<Readable> {
 		const file = await client.download(String(uid), part, {
 			uid: true,
 			maxBytes: this.remaining + 1,
 		});
 		if (!file?.content) throw new Error('Message part unavailable');
 		const budget = this;
-		return Readable.from(
+		const content = Readable.from(
 			(async function* () {
 				for await (const chunk of file.content) {
 					budget.take(chunk.length);
@@ -138,5 +158,13 @@ export class Budget {
 			})(),
 			{ objectMode: false },
 		);
+		// The library decodes by the header of the part, but some servers return that of its container.
+		const encoding = part && encodingOf(structure, part);
+		if (!encoding || !isEncoded(encoding) || isEncoded(file.meta?.encoding)) return content;
+		const header = `Content-Type: application/octet-stream\r\nContent-Transfer-Encoding: ${encoding}`;
+		const { attachments } = await simpleParser(
+			Buffer.concat([Buffer.from(header + '\r\n\r\n'), await buffer(content)]),
+		);
+		return Readable.from([attachments[0].content], { objectMode: false });
 	}
 }
